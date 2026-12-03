@@ -454,6 +454,14 @@ gui.confirm.reload: "§7リロードしますか？§c走行中の列車と録�
 hangrail.enabled: "<green>ハングレール有効"
 hangrail.disabled: "<yellow>ハングレール無効"
 gui.main.hangrail_on: "§a§lハングレール §2[ON]"
+gui.main.countdown_locked: "§8§l到着カウントダウン"
+gui.main.countdown_on: "§a§l到着カウントダウン §2[ON]"
+gui.main.countdown_off: "§c§l到着カウントダウン §4[OFF]"
+gui.main.countdown_lore:
+  - "§7アクションバーに残り秒数を表示"
+  - "§7（チャットをスパムしません）"
+  - ""
+  - "§eクリックで切り替え"
 gui.main.hangrail_off: "§c§lハングレール §4[OFF]"
 gui.main.hangrail_lore:
   - "§7鉄格子の下を走行"
@@ -532,3 +540,7 @@ gui.line_platforms.forward: "§7去程: {status}"
 gui.line_platforms.return: "§7回程: {status}"
 
 gui.line_platforms.click_edit: "§e點擊編輯站點月台"
+
+cinematic.countdown: "§b🚄 行き先: §f{stop} §8| §7あと §e{sec}秒 §7で到着"
+cinematic.countdown_enabled: "<green>到着カウントダウン表示を §a有効 §aにしました"
+cinematic.countdown_disabled: "<yellow>到着カウントダウン表示を §c無効 §eにしました"

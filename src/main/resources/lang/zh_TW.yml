@@ -387,6 +387,9 @@ gui.station_edit.travel_up: "§a§l增加 5 秒"
 
 cinematic.dwelling: "§e§l{stop} §7停靠中… §f{sec} §7秒後發車"
 cinematic.departing: "§a§l發車 §7{from} → {to} §8（約 {sec} 秒）"
+cinematic.countdown: "§b🚄 前往 §f{stop} §8| §e{sec} §7秒後到站"
+cinematic.countdown_enabled: "<green>到站倒數顯示已 §a開啟"
+cinematic.countdown_disabled: "<yellow>到站倒數顯示已 §c關閉"
 cinematic.arrived: "§a§l抵達 §e{stop}"
 cinematic.no_line: "§c此站點尚未加入任何路線，請先在 GUI 管理路線。"
 cinematic.not_at_station: "§7此處不是已註冊站點，無法啟動站點導引。"
@@ -502,6 +505,7 @@ input.chat_hint: "<gray>輸入內容後 Enter 確認，輸入 §fcancel§7 或 �
 
 gui.main.reload_locked: "§8§l重新載入"
 gui.main.hangrail_locked: "§8§l懸浮軌道"
+gui.main.countdown_locked: "§8§l到站倒數"
 gui.main.admin_only: "§7需要管理員權限"
 
 gui.station_edit.delete: "§c§l刪除站點"
@@ -653,6 +657,14 @@ gui.main.hangrail_lore:
   - "§7礦車可懸掛於鐵欄杆行駛"
   - "§7參考 TC-HangRail 功能"
   - "§7在普通軌道下方2格接軌"
+  - ""
+  - "§e點擊切換開關"
+
+gui.main.countdown_on: "§a§l到站倒數 §2[開啟]"
+gui.main.countdown_off: "§c§l到站倒數 §4[關閉]"
+gui.main.countdown_lore:
+  - "§7於動作列顯示剩餘到站秒數"
+  - "§7（不刷頻聊天室）"
   - ""
   - "§e點擊切換開關"
 tutorial.advanced.title: "§5§l進階設定"

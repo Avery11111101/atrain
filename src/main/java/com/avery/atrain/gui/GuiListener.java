@@ -91,6 +91,16 @@ public class GuiListener implements Listener {
                 }
                 gui.openRecordSelect(player, 0);
             }
+            case 28 -> {
+                if (!player.hasPermission("atrain.admin")) {
+                    TextUtil.send(player, lang(player, "error.no_permission"));
+                    return;
+                }
+                boolean next = !plugin.getConfigManager().isCinematicCountdownEnabled();
+                plugin.getConfigManager().setCinematicCountdownEnabled(next);
+                TextUtil.send(player, lang(player, next ? "cinematic.countdown_enabled" : "cinematic.countdown_disabled"));
+                gui.openMain(player);
+            }
             case 30 -> gui.openLanguage(player);
             case 32 -> {
                 if (!player.hasPermission("atrain.admin")) {

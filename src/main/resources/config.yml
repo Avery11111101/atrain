@@ -13,7 +13,7 @@
 # ===============================================================
 
 # 設定檔版本（供插件升級自動遷移用，請勿手動更改）
-config-version: 2
+config-version: 3
 
 # 自動更新與檢測設定
 update:
@@ -42,6 +42,10 @@ settings:
   cinematic_transit: true
   # 站點導引：未自訂時，站到下一站的預設行駛秒數
   default_segment_seconds: 30
+  # 站點導引：行駛時播放礦車移動音效（true = 模擬原版礦車行駛聲）
+  cinematic_sound: true
+  # 站點導引：於動作列（ActionBar）顯示到站倒數秒數（不刷頻聊天室，預設開啟）
+  cinematic_countdown: true
   # 建議連結節數（參考值；實際相連車廂仍會整列連動，不會硬性拆列）
   train_max_cars: 4
   # 自動連結偵測距離：相鄰礦車中心距離在此範圍內視為同一列（過大會誤併鄰近他列）

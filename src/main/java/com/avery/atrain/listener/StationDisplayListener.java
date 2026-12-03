@@ -64,6 +64,12 @@ public class StationDisplayListener implements Listener {
     }
 
     private void updateDisplay(Player player, Location at) {
+        if (plugin.getConfigManager().isCinematicCountdownEnabled()
+                && player.getVehicle() instanceof org.bukkit.entity.minecart.RideableMinecart cart
+                && plugin.getCinematicTransitManager() != null
+                && plugin.getCinematicTransitManager().isManaged(cart)) {
+            return;
+        }
         Stop stop = plugin.getStopManager().getStopByDisplay(at);
         if (stop == null) {
             if (lastStopId.remove(player.getUniqueId()) != null) {

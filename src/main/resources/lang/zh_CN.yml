@@ -454,6 +454,14 @@ gui.confirm.reload: "§7确定重新加载？§c进行中的列车与录制将�
 hangrail.enabled: "<green>悬浮轨道已开启"
 hangrail.disabled: "<yellow>悬浮轨道已关闭"
 gui.main.hangrail_on: "§a§l悬浮轨道 §2[开启]"
+gui.main.countdown_locked: "§8§l到站倒数"
+gui.main.countdown_on: "§a§l到站倒数 §2[开启]"
+gui.main.countdown_off: "§c§l到站倒数 §4[关闭]"
+gui.main.countdown_lore:
+  - "§7在动作栏显示剩余到站秒数"
+  - "§7（不刷屏聊天室）"
+  - ""
+  - "§e点击切换开关"
 gui.main.hangrail_off: "§c§l悬浮轨道 §4[关闭]"
 gui.main.hangrail_lore:
   - "§7矿车可悬挂于铁栏杆行驶"
@@ -572,3 +580,7 @@ nav.next_instruction: "<yellow>[导航] 请搭乘 <white>{line} <yellow>前往 <
 nav.cancelled: "<red>[导航] 已取消即时导航行程。"
 nav.destination_arrived: "<green>[导航] 已成功抵达目的地 <gold>{stop}<green>！祝您旅途愉快。"
 nav.transfer_dismount: "<yellow>[导航] 抵达换乘站 <gold>{stop}<yellow>！已自动为您下车，请前往换乘 <white>{line}<yellow>。"
+
+cinematic.countdown: "§b🚄 前往 §f{stop} §8| §e{sec} §7秒后到站"
+cinematic.countdown_enabled: "<green>到站倒数显示已 §a开启"
+cinematic.countdown_disabled: "<yellow>到站倒数显示已 §c关闭"

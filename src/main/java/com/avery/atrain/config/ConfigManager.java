@@ -85,6 +85,12 @@ public class ConfigManager {
     public boolean isTrainControlEnabled() { return config.getBoolean("settings.train_control", true); }
     public boolean isCinematicTransitEnabled() { return config.getBoolean("settings.cinematic_transit", true); }
     public int getDefaultSegmentSeconds() { return Math.max(5, config.getInt("settings.default_segment_seconds", 30)); }
+    public boolean isCinematicSoundEnabled() { return config.getBoolean("settings.cinematic_sound", true); }
+    public boolean isCinematicCountdownEnabled() { return config.getBoolean("settings.cinematic_countdown", true); }
+    public void setCinematicCountdownEnabled(boolean enabled) {
+        config.set("settings.cinematic_countdown", enabled);
+        plugin.saveConfig();
+    }
     public int getTrainMaxCars() { return Math.max(1, config.getInt("settings.train_max_cars", 4)); }
     public double getTrainCoupleDistance() { return config.getDouble("settings.train_couple_distance", 1.6); }
     public int getSpawnDelay() { return config.getInt("settings.cart_spawn_delay", 40); }

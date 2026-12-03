@@ -467,6 +467,14 @@ gui.confirm.reload: "§7Reload config? §cActive trains and recordings will stop
 hangrail.enabled: "<green>Hang rail enabled"
 hangrail.disabled: "<yellow>Hang rail disabled"
 gui.main.hangrail_on: "§a§lHang Rail §2[ON]"
+gui.main.countdown_locked: "§8§lArrival Countdown"
+gui.main.countdown_on: "§a§lArrival Countdown §2[ON]"
+gui.main.countdown_off: "§c§lArrival Countdown §4[OFF]"
+gui.main.countdown_lore:
+  - "§7Show remaining seconds on ActionBar"
+  - "§7(Without spamming chat)"
+  - ""
+  - "§eClick to toggle"
 gui.main.hangrail_off: "§c§lHang Rail §4[OFF]"
 gui.main.hangrail_lore:
   - "§7Minecarts ride below iron bars"
@@ -544,3 +552,7 @@ gui.line_platforms.forward: "§7Outbound: {status}"
 gui.line_platforms.return: "§7Return: {status}"
 
 gui.line_platforms.click_edit: "§eClickEditStopplatform"
+
+cinematic.countdown: "§b🚄 To §f{stop} §8| §7Arriving in §e{sec}s"
+cinematic.countdown_enabled: "<green>Arrival countdown display §aenabled"
+cinematic.countdown_disabled: "<yellow>Arrival countdown display §cdisabled"

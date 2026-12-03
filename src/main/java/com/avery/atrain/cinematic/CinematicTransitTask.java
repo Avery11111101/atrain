@@ -7,6 +7,8 @@ import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.util.RailPathSampler;
 import com.avery.atrain.util.TextUtil;
 import org.bukkit.Location;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.scheduler.BukkitTask;
@@ -34,6 +36,8 @@ public final class CinematicTransitTask {
     private List<Location> path = List.of();
     private int moveTicks;
     private int moveElapsed;
+    private String targetStopName = "";
+    private int lastCountdownSec = -1;
     private BukkitTask dwellTask;
     private boolean gravityWasEnabled = true;
     private Location lastPos;
@@ -120,6 +124,8 @@ public final class CinematicTransitTask {
         }
         moveTicks = Math.max(20, seconds * 20);
         moveElapsed = 0;
+        targetStopName = target.getDisplayName();
+        lastCountdownSec = -1;
         phase = Phase.MOVING;
 
         gravityWasEnabled = cart.hasGravity();
@@ -143,7 +149,8 @@ public final class CinematicTransitTask {
         if (phase != Phase.MOVING) return;
 
         moveElapsed++;
-        double t = RailPathSampler.smoothTransit(Math.min(1.0, moveElapsed / (double) moveTicks));
+        double progress = Math.min(1.0, moveElapsed / (double) moveTicks);
+        double t = RailPathSampler.smoothTransit(progress);
         Location pos = RailPathSampler.sampleAt(path, t);
         if (pos != null) {
             if (lastPos != null && lastPos.getWorld().equals(pos.getWorld())) {
@@ -154,12 +161,51 @@ public final class CinematicTransitTask {
             lastPos = pos;
         }
 
+        playMovingSound(pos != null ? pos : cart.getLocation(), progress);
+        updateArrivalCountdown();
+
         if (moveElapsed >= moveTicks) {
             arrive();
         }
     }
 
+    private void playMovingSound(Location at, double progress) {
+        if (!plugin.getConfigManager().isCinematicSoundEnabled()) return;
+        if (at == null || at.getWorld() == null) return;
+        if ((moveElapsed - 1) % 12 != 0) return;
+        float pitch = (progress < 0.2 || progress > 0.8) ? 0.85f : 1.05f;
+        at.getWorld().playSound(at, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, 0.35f, pitch);
+    }
+
+    private void stopMovingSound() {
+        if (passenger != null && passenger.isOnline()) {
+            passenger.stopSound(Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL);
+        }
+    }
+
+    private void updateArrivalCountdown() {
+        if (!plugin.getConfigManager().isCinematicCountdownEnabled()) return;
+        if (passenger == null || !passenger.isOnline()) return;
+        int remainingTicks = Math.max(0, moveTicks - moveElapsed);
+        int remainingSec = Math.max(1, (int) Math.ceil(remainingTicks / 20.0));
+        if (remainingSec == lastCountdownSec && (moveElapsed - 1) % 20 != 0) return;
+        lastCountdownSec = remainingSec;
+        String msg = plugin.getLanguageManager().get(passenger, "cinematic.countdown", Map.of(
+                "stop", TextUtil.escapePlain(targetStopName),
+                "sec", String.valueOf(remainingSec)));
+        passenger.sendActionBar(TextUtil.component(msg));
+    }
+
+    private void clearCountdown() {
+        if (lastCountdownSec >= 0 && passenger != null && passenger.isOnline()) {
+            passenger.sendActionBar(net.kyori.adventure.text.Component.empty());
+        }
+        lastCountdownSec = -1;
+    }
+
     private void arrive() {
+        stopMovingSound();
+        clearCountdown();
         Stop target = plugin.getStopManager().getStop(targetStopId);
         if (target == null) {
             cancel();
@@ -189,6 +235,8 @@ public final class CinematicTransitTask {
     }
 
     public void cancel() {
+        stopMovingSound();
+        clearCountdown();
         if (dwellTask != null) {
             dwellTask.cancel();
             dwellTask = null;

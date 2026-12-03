@@ -84,6 +84,15 @@ public class GuiManager {
                 .lore(plugin.getLanguageManager().getList(player, "gui.main.record_lore"))
                 .build());
 
+        boolean admin = player.hasPermission("atrain.admin");
+        boolean countdownOn = plugin.getConfigManager().isCinematicCountdownEnabled();
+        inv.setItem(28, new ItemBuilder(Material.CLOCK)
+                .name(msg(player, admin
+                        ? (countdownOn ? "gui.main.countdown_on" : "gui.main.countdown_off")
+                        : "gui.main.countdown_locked"))
+                .lore(msg(player, admin ? "gui.main.countdown_lore" : "gui.main.admin_only"))
+                .build());
+
         inv.setItem(30, new ItemBuilder(Material.NAME_TAG)
                 .name(msg(player, "gui.main.language"))
                 .lore(msg(player, "gui.main.language_lore", Map.of(
@@ -98,7 +107,6 @@ public class GuiManager {
                 .build());
 
         boolean hangOn = plugin.getConfigManager().isHangRailEnabled();
-        boolean admin = player.hasPermission("atrain.admin");
         inv.setItem(34, new ItemBuilder(Material.IRON_BARS)
                 .name(msg(player, admin
                         ? (hangOn ? "gui.main.hangrail_on" : "gui.main.hangrail_off")
