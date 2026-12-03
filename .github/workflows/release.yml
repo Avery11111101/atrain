@@ -51,11 +51,17 @@ jobs:
 
       - name: Set up JDK 25
         if: steps.meta.outputs.should_release == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '25'
           distribution: 'temurin'
           cache: 'gradle'
+
+      - name: Setup Gradle
+        if: steps.meta.outputs.should_release == 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 'current'
 
       - name: Build plugin JAR
         if: steps.meta.outputs.should_release == 'true'
@@ -67,6 +73,7 @@ jobs:
             ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name 'original-*.jar' \
             -exec cp {} release-assets/ \;
           ls -la release-assets/
+          test -n "$(ls -A release-assets/)"
 
       - name: Upload build artifact
         if: steps.meta.outputs.should_release == 'true'
@@ -126,3 +133,54 @@ jobs:
           body_path: release_notes.md
           generate_release_notes: true
           files: release-assets/*.jar
+
+      - name: Publish to Modrinth
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_PROJECT_ID: ${{ secrets.MODRINTH_PROJECT_ID }}
+          RELEASE_NAME: ${{ steps.meta.outputs.release_name }}
+          VERSION_NUMBER: ${{ steps.meta.outputs.tag_name }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          if [[ -z "$MODRINTH_TOKEN" || -z "$MODRINTH_PROJECT_ID" ]]; then
+            echo "未設定 MODRINTH_TOKEN 或 MODRINTH_PROJECT_ID，略過 Modrinth 自動發布。"
+            exit 0
+          fi
+          JAR_FILE=$(find release-assets -maxdepth 1 -type f -name '*.jar' | head -n 1)
+          if [[ -z "$JAR_FILE" ]]; then
+            echo "找不到可供上傳的 JAR 檔案。"
+            exit 1
+          fi
+          PAYLOAD=$(python3 - <<'PY'
+          import json, os, pathlib
+          changelog = pathlib.Path("release_notes.md").read_text(encoding="utf-8") if pathlib.Path("release_notes.md").exists() else ""
+          is_pre = os.environ.get("IS_PRERELEASE", "true").lower() == "true"
+          data = {
+              "name": os.environ["RELEASE_NAME"],
+              "version_number": os.environ["VERSION_NUMBER"],
+              "changelog": changelog,
+              "dependencies": [],
+              "game_versions": ["26.3"],
+              "version_type": "beta" if is_pre else "release",
+              "loaders": ["paper"],
+              "featured": not is_pre,
+              "project_id": os.environ["MODRINTH_PROJECT_ID"],
+              "file_parts": ["file"],
+          }
+          print(json.dumps(data))
+          PY
+          )
+          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "https://api.modrinth.com/v2/version" \
+            -H "Authorization: ${MODRINTH_TOKEN}" \
+            -H "User-Agent: ${GITHUB_REPOSITORY}" \
+            -F "data=${PAYLOAD}" \
+            -F "file=@${JAR_FILE}")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "Modrinth API 回應狀態碼：${HTTP_CODE}"
+          if [[ "$HTTP_CODE" -lt 200 || "$HTTP_CODE" -ge 300 ]]; then
+            echo "Modrinth 發布失敗：${BODY}"
+            exit 1
+          fi
+          echo "已成功發布至 Modrinth！"
