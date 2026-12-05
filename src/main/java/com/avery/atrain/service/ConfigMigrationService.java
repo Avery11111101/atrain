@@ -31,9 +31,14 @@ public class ConfigMigrationService {
         YamlConfiguration currentConfig = YamlConfiguration.loadConfiguration(configFile);
         int currentVersion = currentConfig.getInt("config-version", 1);
 
-        InputStream jarConfigStream = plugin.getResource("config.yml");
-        if (jarConfigStream == null) return;
-        YamlConfiguration jarConfig = YamlConfiguration.loadConfiguration(new InputStreamReader(jarConfigStream, StandardCharsets.UTF_8));
+        YamlConfiguration jarConfig;
+        try (InputStream jarConfigStream = plugin.getResource("config.yml")) {
+            if (jarConfigStream == null) return;
+            jarConfig = YamlConfiguration.loadConfiguration(new InputStreamReader(jarConfigStream, StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            plugin.getLogger().warning("讀取內建 config.yml 範本失敗: " + e.getMessage());
+            return;
+        }
         int targetVersion = jarConfig.getInt("config-version", 1);
 
         if (currentVersion >= targetVersion) {
@@ -60,23 +65,41 @@ public class ConfigMigrationService {
     }
 
     private void migrateConfigFile(File configFile, YamlConfiguration currentConfig) throws IOException {
-        InputStream jarConfigStream = plugin.getResource("config.yml");
-        if (jarConfigStream == null) return;
-
-        List<String> templateLines = new BufferedReader(new InputStreamReader(jarConfigStream, StandardCharsets.UTF_8))
-                .lines().toList();
+        List<String> templateLines;
+        try (InputStream jarConfigStream = plugin.getResource("config.yml")) {
+            if (jarConfigStream == null) return;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(jarConfigStream, StandardCharsets.UTF_8))) {
+                templateLines = reader.lines().toList();
+            }
+        }
 
         List<String> outputLines = new ArrayList<>();
         Stack<String> pathStack = new Stack<>();
+        int skipListIndent = -1;
 
         for (String line : templateLines) {
             String trimmed = line.trim();
             if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                outputLines.add(line);
+                if (skipListIndent == -1) {
+                    outputLines.add(line);
+                }
                 continue;
             }
 
             int indent = getIndent(line);
+            if (skipListIndent != -1) {
+                if (indent > skipListIndent || (indent == skipListIndent && trimmed.startsWith("-"))) {
+                    continue;
+                }
+                skipListIndent = -1;
+            }
+
+            // YAML List 項目（例如 "- block: IRON_BARS"）不可當成節點鍵推進 pathStack
+            if (trimmed.startsWith("-")) {
+                outputLines.add(line);
+                continue;
+            }
+
             int keyEndIndex = line.indexOf(':');
             if (keyEndIndex == -1) {
                 outputLines.add(line);
@@ -92,11 +115,20 @@ public class ConfigMigrationService {
 
             String fullPath = String.join(".", pathStack);
 
+            // 版號固定保留新範本值，避免下次開服重複觸發遷移
+            if ("config-version".equals(fullPath)) {
+                outputLines.add(line);
+                continue;
+            }
+
             if (currentConfig.contains(fullPath) && !currentConfig.isConfigurationSection(fullPath)) {
                 Object userValue = currentConfig.get(fullPath);
                 String valueStr = formatYamlValue(userValue, indent);
                 String prefix = line.substring(0, keyEndIndex + 1);
                 outputLines.add(prefix + " " + valueStr);
+                if (userValue instanceof List<?>) {
+                    skipListIndent = indent;
+                }
             } else {
                 outputLines.add(line);
             }

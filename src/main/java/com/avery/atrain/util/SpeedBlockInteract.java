@@ -21,6 +21,11 @@ public final class SpeedBlockInteract {
 
     private SpeedBlockInteract() {}
 
+    /** 清理玩家互動冷卻快取 */
+    public static void clear(UUID uuid) {
+        if (uuid != null) openedThisTick.remove(uuid);
+    }
+
     /** 從互動事件或視線射線取得被點擊的方塊 */
     public static Block resolveClickedBlock(PlayerInteractEvent event) {
         Block block = event.getClickedBlock();
@@ -45,7 +50,8 @@ public final class SpeedBlockInteract {
 
         // 同 tick 去重（主手/副手各觸發一次時只開一次）
         long tick = plugin.getServer().getCurrentTick();
-        if (openedThisTick.put(player.getUniqueId(), tick) == tick) return true;
+        Long prevTick = openedThisTick.put(player.getUniqueId(), tick);
+        if (prevTick != null && prevTick == tick) return true;
 
         Block speedBlock = StationUtil.resolveSpeedBlock(clicked);
         if (speedBlock == null) {

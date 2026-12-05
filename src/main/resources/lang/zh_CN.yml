@@ -584,3 +584,10 @@ nav.transfer_dismount: "<yellow>[导航] 抵达换乘站 <gold>{stop}<yellow>！
 cinematic.countdown: "§b🚄 前往 §f{stop} §8| §e{sec} §7秒后到站"
 cinematic.countdown_enabled: "<green>到站倒数显示已 §a开启"
 cinematic.countdown_disabled: "<yellow>到站倒数显示已 §c关闭"
+
+gui.record_segment.leg_name: "§e§l第 {index} 段轨道"
+gui.line_list.circular: "§e[环状线]"
+gui.line_list.oneway: "§b[双向线]"
+gui.add_stop.in_line: "§7已在此路线中"
+gui.prev_page: "§e◀ 上一页"
+gui.next_page: "§e下一页 ▶"

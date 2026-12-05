@@ -71,8 +71,16 @@ public class LanguageManager {
     }
 
     public boolean setPlayerLanguage(Player player, String code) {
-        if (!languages.containsKey(code)) return false;
-        playerLang.put(player.getUniqueId(), code);
+        if (code == null) return false;
+        String matched = null;
+        for (String key : languages.keySet()) {
+            if (key.equalsIgnoreCase(code)) {
+                matched = key;
+                break;
+            }
+        }
+        if (matched == null) return false;
+        playerLang.put(player.getUniqueId(), matched);
         savePlayerLanguages();
         return true;
     }

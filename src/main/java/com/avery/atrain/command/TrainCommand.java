@@ -55,7 +55,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             }
             case "reload" -> {
                 if (!sender.hasPermission("atrain.admin")) {
-                    if (sender instanceof Player p) TextUtil.send(p, lang.get(p, "error.no_permission"));
+                    sendLang(sender, lang, "error.no_permission");
                     return true;
                 }
                 plugin.reloadAll();
@@ -64,16 +64,22 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             case "version" -> plugin.getUpdateService().displayVersionInfo(sender);
             case "update" -> handleUpdateCommand(sender, args);
             case "help" -> sendHelp(sender);
-            default -> {
-                if (sender instanceof Player p) TextUtil.send(p, lang.get(p, "command.unknown"));
-            }
+            default -> sendLang(sender, lang, "command.unknown");
         }
         return true;
     }
 
+    private void sendLang(CommandSender sender, com.avery.atrain.i18n.LanguageManager lang, String key) {
+        if (sender instanceof Player p) {
+            TextUtil.send(p, lang.get(p, key));
+        } else {
+            sender.sendMessage(TextUtil.colorize(lang.getRaw(lang.getDefaultLanguage(), key)));
+        }
+    }
+
     private void handleUpdateCommand(CommandSender sender, String[] args) {
         if (!sender.hasPermission("atrain.admin")) {
-            if (sender instanceof Player p) TextUtil.send(p, plugin.getLanguageManager().get(p, "error.no_permission"));
+            sendLang(sender, plugin.getLanguageManager(), "error.no_permission");
             return;
         }
 
@@ -92,7 +98,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(TextUtil.colorize(lang.getRaw(lang.getDefaultLanguage(), "error.players_only")));
             return;
         }
-        if (p.hasPermission("atrain.admin")) {
+        if (p.hasPermission("atrain.admin") || p.hasPermission("atrain.gui")) {
             plugin.getGuiManager().openMain(p);
         } else {
             // 所有玩家打 /tr 預設均可開啟站點導覽選單（除非被權限插件顯式設為 false）
@@ -143,11 +149,24 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            return filter(List.of("gui", "stops", "lines", "speed", "version", "update", "reload", "help"), args[0]);
-        } else if (args.length == 2 && "update".equalsIgnoreCase(args[0])) {
+            List<String> options = new java.util.ArrayList<>(List.of("gui", "help", "version"));
+            if (sender.hasPermission("atrain.gui") || sender.hasPermission("atrain.admin")) {
+                options.add("stops");
+                options.add("lines");
+            }
+            if (sender.hasPermission("atrain.speed.edit") || sender.hasPermission("atrain.admin")) {
+                options.add("speed");
+            }
+            if (sender.hasPermission("atrain.admin")) {
+                options.add("update");
+                options.add("reload");
+            }
+            return filter(options, args[0]);
+        } else if (args.length == 2 && "update".equalsIgnoreCase(args[0]) && sender.hasPermission("atrain.admin")) {
             return filter(List.of("check", "download"), args[1]);
-        } else if (args.length == 3 && "update".equalsIgnoreCase(args[0]) && "download".equalsIgnoreCase(args[1])) {
-            return filter(List.of("release", "beta"), args[2]);
+        } else if (args.length == 3 && "update".equalsIgnoreCase(args[0])
+                && "download".equalsIgnoreCase(args[1]) && sender.hasPermission("atrain.admin")) {
+            return filter(List.of("release", "beta", "auto"), args[2]);
         }
         return List.of();
     }

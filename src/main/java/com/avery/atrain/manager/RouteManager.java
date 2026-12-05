@@ -101,7 +101,10 @@ public class RouteManager {
         if (points == null) return null;
         List<Location> locs = new ArrayList<>();
         for (RoutePoint rp : points) {
-            locs.add(rp.toLocation());
+            Location loc = rp.toLocation();
+            if (loc != null && loc.getWorld() != null) {
+                locs.add(loc);
+            }
         }
         return locs;
     }
@@ -128,6 +131,10 @@ public class RouteManager {
     }
 
     private File getFile(Stop from, Stop to) {
+        return new File(routesFolder, sanitizeFilename(from.getId()) + "_" + sanitizeFilename(to.getId()) + ".yml");
+    }
+
+    private File getLegacyFile(Stop from, Stop to) {
         String fromName = sanitizeFilename(from.getDisplayName());
         String toName = sanitizeFilename(to.getDisplayName());
         return new File(routesFolder, fromName + "_" + toName + ".yml");
@@ -137,6 +144,10 @@ public class RouteManager {
         File file = getFile(from, to);
         if (file.exists()) {
             file.delete();
+        }
+        File legacy = getLegacyFile(from, to);
+        if (legacy.exists() && !legacy.equals(file)) {
+            legacy.delete();
         }
     }
 

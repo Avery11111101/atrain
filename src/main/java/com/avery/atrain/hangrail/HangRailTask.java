@@ -40,16 +40,14 @@ public class HangRailTask {
             handler.restoreAll();
             return;
         }
-        for (World world : Bukkit.getWorlds()) {
-            for (Minecart cart : world.getEntitiesByClass(Minecart.class)) {
-                if (!cart.isValid() || cart.isDead()) continue;
-                if (!plugin.isManagedCart(cart)) continue;
-                if (plugin.getCinematicTransitManager() != null
-                        && plugin.getCinematicTransitManager().isManaged(cart.getUniqueId())) continue;
-                if (plugin.getRouteRecordingManager() != null
-                        && plugin.getRouteRecordingManager().isRecordingCart(cart.getUniqueId())) continue;
-                handler.hold(cart);
-            }
+        for (Minecart cart : new java.util.ArrayList<>(plugin.activeManagedCarts)) {
+            if (cart == null || !cart.isValid() || cart.isDead()) continue;
+            if (!plugin.isManagedCart(cart)) continue;
+            if (plugin.getCinematicTransitManager() != null
+                    && plugin.getCinematicTransitManager().isManaged(cart.getUniqueId())) continue;
+            if (plugin.getRouteRecordingManager() != null
+                    && plugin.getRouteRecordingManager().isRecordingCart(cart.getUniqueId())) continue;
+            handler.hold(cart);
         }
     }
 }

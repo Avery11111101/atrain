@@ -146,6 +146,10 @@ public class TrainController {
             if (!c.isValid() || c.isDead()) continue;
             if (!c.getWorld().equals(seed.getWorld())) continue;
             if (TrainTaskRegistry.get(c) != null) continue;
+            if (plugin.getCinematicTransitManager() != null
+                    && plugin.getCinematicTransitManager().isManaged(c)) continue;
+            if (plugin.getRouteRecordingManager() != null
+                    && plugin.getRouteRecordingManager().isRecordingCart(c.getUniqueId())) continue;
             if (RailUtil.isOnRail(c.getLocation())) onRail.add(c);
         }
         for (List<RideableMinecart> g : groupCarts(onRail)) {
@@ -158,13 +162,11 @@ public class TrainController {
         return single;
     }
 
-    /** 解除因停靠/阻擋被凍結（maxSpeed=0）的礦車，避免停用或關閉控速後永久卡死 */
+    /** 解除因停靠/阻擋被凍結（maxSpeed=0）的受管礦車，避免停用或關閉控速後永久卡死 */
     private void restoreFrozenCarts() {
-        for (World world : Bukkit.getWorlds()) {
-            for (RideableMinecart cart : world.getEntitiesByClass(RideableMinecart.class)) {
-                if (!cart.isValid() || cart.isDead()) continue;
-                if (cart.getMaxSpeed() < 0.01) cart.setMaxSpeed(0.4);
-            }
+        for (RideableMinecart cart : plugin.activeManagedCarts) {
+            if (cart == null || !cart.isValid() || cart.isDead()) continue;
+            if (cart.getMaxSpeed() < 0.01) cart.setMaxSpeed(0.4);
         }
     }
 
@@ -174,8 +176,13 @@ public class TrainController {
 
         List<RideableMinecart> onRail = new ArrayList<>();
         Set<UUID> alive = new HashSet<>();
-        for (RideableMinecart cart : plugin.activeManagedCarts) {
-            if (!cart.isValid() || cart.isDead()) continue;
+        var it = plugin.activeManagedCarts.iterator();
+        while (it.hasNext()) {
+            RideableMinecart cart = it.next();
+            if (cart == null || !cart.isValid() || cart.isDead()) {
+                it.remove();
+                continue;
+            }
             alive.add(cart.getUniqueId());
             // 路線導引系統管理中的礦車不由本控制器接管，避免搶控
             if (com.avery.atrain.train.TrainTaskRegistry.get(cart) != null) continue;

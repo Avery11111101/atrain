@@ -3,3 +3,12 @@ build/
 bin/
 *.log
 README.AI.md
+
+release-assets/
+release_notes.md
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+logs/

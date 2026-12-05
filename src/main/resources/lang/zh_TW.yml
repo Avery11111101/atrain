@@ -746,3 +746,10 @@ nav.next_instruction: "<yellow>[導航] 請搭乘 <white>{line} <yellow>前往 <
 nav.cancelled: "<red>[導航] 已取消即時導航行程。"
 nav.destination_arrived: "<green>[導航] 已成功抵達目的地 <gold>{stop}<green>！祝您旅途愉快。"
 nav.transfer_dismount: "<yellow>[導航] 抵達轉乘站 <gold>{stop}<yellow>！已自動為您下車，請前往轉乘 <white>{line}<yellow>。"
+
+gui.record_segment.leg_name: "§e§l第 {index} 段軌道"
+gui.line_list.circular: "§e[環狀線]"
+gui.line_list.oneway: "§b[雙向線]"
+gui.add_stop.in_line: "§7已在此路線中"
+gui.prev_page: "§e◀ 上一頁"
+gui.next_page: "§e下一頁 ▶"

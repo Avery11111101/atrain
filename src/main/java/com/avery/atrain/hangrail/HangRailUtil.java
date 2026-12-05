@@ -22,7 +22,9 @@ public final class HangRailUtil {
 
     /** 在礦車位置附近尋找懸浮軌道方塊 */
     public static HangRailInfo findHangRail(Location cartLoc, List<HangRailType> types) {
-        if (cartLoc.getWorld() == null || types.isEmpty()) return null;
+        if (cartLoc == null || cartLoc.getWorld() == null || types.isEmpty()) return null;
+        // 礦車仍在一般鐵軌上時，避免被月台上方裝飾性鐵欄杆吸走
+        if (com.avery.atrain.util.RailUtil.isOnRail(cartLoc)) return null;
 
         int x = cartLoc.getBlockX();
         int z = cartLoc.getBlockZ();

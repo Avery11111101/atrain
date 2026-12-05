@@ -21,16 +21,24 @@ public class ChatInputManager {
         SPEED_BLOCK_SPEED
     }
 
-    public record Pending(Type type, String contextId) {}
+    private static final long TIMEOUT_MS = 60_000L;
+
+    public record Pending(Type type, String contextId, long expiresAt) {}
 
     private final Map<UUID, Pending> pending = new ConcurrentHashMap<>();
 
     public void setPending(Player player, Type type, String contextId) {
-        pending.put(player.getUniqueId(), new Pending(type, contextId));
+        pending.put(player.getUniqueId(), new Pending(type, contextId, System.currentTimeMillis() + TIMEOUT_MS));
     }
 
     public Pending getPending(Player player) {
-        return pending.get(player.getUniqueId());
+        Pending p = pending.get(player.getUniqueId());
+        if (p == null) return null;
+        if (System.currentTimeMillis() > p.expiresAt()) {
+            pending.remove(player.getUniqueId());
+            return null;
+        }
+        return p;
     }
 
     public void clear(Player player) {
@@ -42,6 +50,6 @@ public class ChatInputManager {
     }
 
     public boolean hasPending(Player player) {
-        return pending.containsKey(player.getUniqueId());
+        return getPending(player) != null;
     }
 }

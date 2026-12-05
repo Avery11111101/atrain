@@ -211,7 +211,7 @@ public final class RouteRecordingSession {
             return !autoFinished;
         }
 
-        if (!RailUtil.isOnRail(cart.getLocation())) return true;
+        if (!com.avery.atrain.util.TrackUtil.isOnTrack(plugin, cart.getLocation())) return true;
 
         sampleIfMoved(cart.getLocation());
         checkSegmentDestination(cart.getLocation());
@@ -237,8 +237,9 @@ public final class RouteRecordingSession {
 
     private void sampleNow(Location loc) {
         maybeApplyOverwrite();
-        Location snapped = RailUtil.snapToRailCenter(loc);
-        if (lastSampleLoc != null) {
+        Location snapped = com.avery.atrain.util.TrackUtil.sampleLocation(plugin, loc);
+        if (snapped == null || snapped.getWorld() == null) return;
+        if (lastSampleLoc != null && lastSampleLoc.getWorld().equals(snapped.getWorld())) {
             Vector diff = snapped.toVector().subtract(lastSampleLoc.toVector());
             if (diff.lengthSquared() > 0.01) {
                 approachVector = diff.normalize();

@@ -90,7 +90,10 @@ public class TrainMovementTask implements Listener {
         if (cfg.isVanillaMovement()) {
             speedTask = Bukkit.getScheduler().runTaskTimer(session.getPlugin(), () -> {
                 if (!session.isPassengerRiding()
-                        || session.getState() != TrainSession.State.MOVING_BETWEEN_STATIONS) return;
+                        || session.getState() != TrainSession.State.MOVING_BETWEEN_STATIONS) {
+                    if (speedTask != null) { speedTask.cancel(); speedTask = null; }
+                    return;
+                }
                 var line = session.getLine();
                 Minecart cart = session.getMinecart();
                 if (line == null || cart == null) return;
@@ -105,7 +108,10 @@ public class TrainMovementTask implements Listener {
         int stallInterval = cfg.getStallRecoveryTicks();
 
         guidanceTask = Bukkit.getScheduler().runTaskTimer(session.getPlugin(), () -> {
-            if (!session.isPassengerRiding() || session.getState() != TrainSession.State.MOVING_BETWEEN_STATIONS) return;
+            if (!session.isPassengerRiding() || session.getState() != TrainSession.State.MOVING_BETWEEN_STATIONS) {
+                if (guidanceTask != null) { guidanceTask.cancel(); guidanceTask = null; }
+                return;
+            }
             var line = session.getLine();
             if (line == null || session.getCurrentStopId() == null || session.getTargetStopId() == null) return;
             var points = session.getPlugin().getRouteManager().getRoute(
@@ -119,7 +125,10 @@ public class TrainMovementTask implements Listener {
 
         if (cfg.isStallRecovery()) {
             stallTask = Bukkit.getScheduler().runTaskTimer(session.getPlugin(), () -> {
-                if (!session.isPassengerRiding() || session.getState() != TrainSession.State.MOVING_BETWEEN_STATIONS) return;
+                if (!session.isPassengerRiding() || session.getState() != TrainSession.State.MOVING_BETWEEN_STATIONS) {
+                    if (stallTask != null) { stallTask.cancel(); stallTask = null; }
+                    return;
+                }
                 var line = session.getLine();
                 if (line == null || session.getCurrentStopId() == null || session.getTargetStopId() == null) return;
                 var points = session.getPlugin().getRouteManager().getRoute(
@@ -140,6 +149,7 @@ public class TrainMovementTask implements Listener {
     public void onVehicleMove(VehicleMoveEvent event) {
         if (event.getVehicle() != session.getMinecart()) return;
         Location from = event.getFrom(), to = event.getTo();
+        if (from.getWorld() == null || !from.getWorld().equals(to.getWorld())) return;
         session.addDistance(from.distance(to));
 
         var stopMgr = session.getPlugin().getStopManager();

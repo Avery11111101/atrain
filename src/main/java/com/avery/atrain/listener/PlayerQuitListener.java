@@ -1,8 +1,13 @@
 package com.avery.atrain.listener;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.train.TrainTaskRegistry;
+import com.avery.atrain.util.SpeedBlockInteract;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerKickEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 public class PlayerQuitListener implements Listener {
@@ -15,16 +20,31 @@ public class PlayerQuitListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        plugin.getChatInputManager().clear(event.getPlayer());
-        plugin.getBindPlatformManager().clear(event.getPlayer());
-        plugin.getCartSpawnManager().clearCooldown(event.getPlayer());
-        if (event.getPlayer().getVehicle() instanceof org.bukkit.entity.minecart.RideableMinecart cart
-                && plugin.getCinematicTransitManager() != null) {
-            plugin.getCinematicTransitManager().cancelCart(cart.getUniqueId());
+        cleanupPlayer(event.getPlayer());
+    }
+
+    @EventHandler
+    public void onKick(PlayerKickEvent event) {
+        cleanupPlayer(event.getPlayer());
+    }
+
+    private void cleanupPlayer(Player player) {
+        plugin.getChatInputManager().clear(player);
+        plugin.getBindPlatformManager().clear(player);
+        plugin.getCartSpawnManager().clearCooldown(player);
+        SpeedBlockInteract.clear(player.getUniqueId());
+        if (plugin.getActiveNavigationManager() != null) {
+            plugin.getActiveNavigationManager().removeSession(player.getUniqueId());
+        }
+        if (player.getVehicle() instanceof RideableMinecart cart) {
+            if (plugin.getCinematicTransitManager() != null) {
+                plugin.getCinematicTransitManager().cancelCart(cart.getUniqueId());
+            }
+            TrainTaskRegistry.cancel(cart);
         }
         if (plugin.getRouteRecordingManager() != null
-                && plugin.getRouteRecordingManager().isRecording(event.getPlayer())) {
-            plugin.getRouteRecordingManager().stop(event.getPlayer());
+                && plugin.getRouteRecordingManager().isRecording(player)) {
+            plugin.getRouteRecordingManager().stop(player);
         }
     }
 }

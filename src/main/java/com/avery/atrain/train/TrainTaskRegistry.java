@@ -10,7 +10,9 @@ public class TrainTaskRegistry {
     private static final Map<UUID, TrainMovementTask> tasks = new ConcurrentHashMap<>();
 
     public static void register(Minecart cart, TrainMovementTask task) {
-        if (cart != null) tasks.put(cart.getUniqueId(), task);
+        if (cart == null) return;
+        TrainMovementTask old = tasks.put(cart.getUniqueId(), task);
+        if (old != null && old != task) old.cancel();
     }
 
     public static void unregister(Minecart cart) {
@@ -34,12 +36,7 @@ public class TrainTaskRegistry {
         tasks.clear();
     }
 
-    public void cancelAll() {
-        for (TrainMovementTask task : tasks.values()) task.cancel();
-        tasks.clear();
-    }
-
-    public void shutdownAll() {
+    public static void shutdownAllTasks() {
         for (TrainMovementTask task : new java.util.ArrayList<>(tasks.values())) {
             task.forceEnd();
         }

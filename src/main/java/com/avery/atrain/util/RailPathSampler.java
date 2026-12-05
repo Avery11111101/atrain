@@ -195,6 +195,7 @@ public final class RailPathSampler {
             if (!closedSet.add(cur.key)) continue;
 
             for (Block nb : connectedRailNeighbors(cur.block)) {
+                if (!nb.getWorld().isChunkLoaded(nb.getX() >> 4, nb.getZ() >> 4)) continue;
                 String nk = blockKey(nb);
                 if (closedSet.contains(nk)) continue;
 
@@ -346,7 +347,13 @@ public final class RailPathSampler {
         double total = 0;
         double[] segLen = new double[path.size() - 1];
         for (int i = 0; i < path.size() - 1; i++) {
-            segLen[i] = path.get(i).distance(path.get(i + 1));
+            Location a = path.get(i);
+            Location b = path.get(i + 1);
+            if (a == null || b == null || a.getWorld() == null || !a.getWorld().equals(b.getWorld())) {
+                segLen[i] = 0;
+            } else {
+                segLen[i] = a.distance(b);
+            }
             total += segLen[i];
         }
         if (total < 0.001) return snapToRailHeight(path.get(path.size() - 1).clone());

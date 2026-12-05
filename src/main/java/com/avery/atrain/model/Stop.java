@@ -161,14 +161,14 @@ public class Stop {
     /** 玩家是否站在去程月台 */
     public boolean isOnForwardPlatform(Location loc) {
         if (loc == null || loc.getWorld() == null || !loc.getWorld().getName().equals(world)) return false;
-        return isOnPlatformGold(loc, forwardGoldKeys());
+        return isOnPlatformGoldPacked(loc, true);
     }
 
     /** 玩家是否站在回程月台（與去程月台共用鐵軌向下掃描，避免站在軌道上時誤判） */
     public boolean isReturnPlatformAt(Location loc) {
         if (loc == null || loc.getWorld() == null || !loc.getWorld().getName().equals(world)) return false;
         if (returnGoldBlockKeys.isEmpty()) return false;
-        return isOnPlatformGold(loc, getReturnGoldBlocks());
+        return isOnPlatformGoldPacked(loc, false);
     }
 
     /** 玩家是否站在回程月台 */
@@ -205,22 +205,35 @@ public class Stop {
         return forward;
     }
 
-    private boolean isOnPlatformGold(Location loc, List<String> platformKeys) {
-        if (platformKeys.isEmpty()) return false;
+    private boolean isOnPlatformGoldPacked(Location loc, boolean forwardOnly) {
+        if (goldBlockKeys.isEmpty()) return false;
         int x = loc.getBlockX(), y = loc.getBlockY(), z = loc.getBlockZ();
-        String k1 = key(x, y, z);
-        String k2 = key(x, y - 1, z);
-        if (platformKeys.contains(k1) || platformKeys.contains(k2)) return true;
+        if (matchesPlatformPacked(BlockCoords.pack(x, y, z), forwardOnly)
+                || matchesPlatformPacked(BlockCoords.pack(x, y - 1, z), forwardOnly)) {
+            return true;
+        }
         Block rail = RailUtil.findRailBlock(loc);
         if (rail != null) {
             Block below = rail.getRelative(BlockFace.DOWN);
             for (int d = 0; d <= 4; d++) {
-                String bk = key(below.getX(), below.getY(), below.getZ());
-                if (platformKeys.contains(bk)) return true;
+                if (matchesPlatformPacked(BlockCoords.pack(below.getX(), below.getY(), below.getZ()), forwardOnly)) {
+                    return true;
+                }
                 below = below.getRelative(BlockFace.DOWN);
             }
         }
         return false;
+    }
+
+    private boolean matchesPlatformPacked(long packed, boolean forwardOnly) {
+        if (!forwardOnly) {
+            return returnGoldBlockKeys.contains(packed);
+        }
+        if (!goldBlockKeys.contains(packed)) return false;
+        if (returnGoldBlockKeys.isEmpty() || returnGoldBlockKeys.size() >= goldBlockKeys.size()) {
+            return true;
+        }
+        return !returnGoldBlockKeys.contains(packed);
     }
 
     private Location railLocationForGoldKey(World w, String goldKey) {

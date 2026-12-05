@@ -193,21 +193,17 @@ public final class RouteRecordingManager {
         }
 
         player.sendMessage("§a開始自動計算路線...");
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
-            var path = com.avery.atrain.util.RailPathSampler.betweenStops(fromStop, toStop, null, dir);
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
-                if (path != null && path.size() >= 2) {
-                    java.util.List<com.avery.atrain.model.RoutePoint> points = new java.util.ArrayList<>();
-                    for (Location loc : path) {
-                        points.add(new com.avery.atrain.model.RoutePoint(loc));
-                    }
-                    plugin.getRouteManager().saveRoute(fromStop, toStop, points);
-                    TextUtil.send(player, "§a自動取徑成功！儲存了 " + points.size() + " 個軌跡點。");
-                } else {
-                    TextUtil.send(player, "§c自動取徑失敗，可能兩站之間沒有相連的鐵軌。");
-                }
-            });
-        });
+        var path = com.avery.atrain.util.RailPathSampler.betweenStops(fromStop, toStop, null, dir);
+        if (path != null && path.size() >= 2) {
+            java.util.List<com.avery.atrain.model.RoutePoint> points = new java.util.ArrayList<>();
+            for (Location loc : path) {
+                points.add(new com.avery.atrain.model.RoutePoint(loc));
+            }
+            plugin.getRouteManager().saveRoute(fromStop, toStop, points);
+            TextUtil.send(player, "§a自動取徑成功！儲存了 " + points.size() + " 個軌跡點。");
+        } else {
+            TextUtil.send(player, "§c自動取徑失敗，可能兩站之間沒有相連的鐵軌（或沿途區塊未載入）。");
+        }
     }
 
     public boolean spawnRecordingCart(Player player, Block clicked) {

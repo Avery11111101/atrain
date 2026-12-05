@@ -1087,8 +1087,8 @@ public class GuiManager {
             slot++;
         }
 
-        if (page > 0) inv.setItem(48, new ItemBuilder(Material.ARROW).name(msg(player, "gui.prev_page")).build());
-        if ((page + 1) * perPage < lines.size()) inv.setItem(50, new ItemBuilder(Material.ARROW).name(msg(player, "gui.next_page")).build());
+        if (page > 0) inv.setItem(GuiSlots.PREV_PAGE, new ItemBuilder(Material.ARROW).name(msg(player, "gui.prev_page")).build());
+        if ((page + 1) * perPage < lines.size()) inv.setItem(GuiSlots.NEXT_PAGE, new ItemBuilder(Material.ARROW).name(msg(player, "gui.next_page")).build());
 
         fillBorder(inv);
         addBack(inv, player);
@@ -1187,8 +1187,8 @@ public class GuiManager {
             slot++;
         }
 
-        if (page > 0) inv.setItem(48, new ItemBuilder(Material.ARROW).name(msg(player, "gui.prev_page")).build());
-        if ((page + 1) * perPage < transferStops.size()) inv.setItem(50, new ItemBuilder(Material.ARROW).name(msg(player, "gui.next_page")).build());
+        if (page > 0) inv.setItem(GuiSlots.PREV_PAGE, new ItemBuilder(Material.ARROW).name(msg(player, "gui.prev_page")).build());
+        if ((page + 1) * perPage < transferStops.size()) inv.setItem(GuiSlots.NEXT_PAGE, new ItemBuilder(Material.ARROW).name(msg(player, "gui.next_page")).build());
 
         fillBorder(inv);
         addBack(inv, player);
@@ -1291,8 +1291,8 @@ public class GuiManager {
             slot++;
         }
 
-        if (page > 0) inv.setItem(48, new ItemBuilder(Material.ARROW).name(msg(player, "gui.prev_page")).build());
-        if ((page + 1) * perPage < stops.size()) inv.setItem(50, new ItemBuilder(Material.ARROW).name(msg(player, "gui.next_page")).build());
+        if (page > 0) inv.setItem(GuiSlots.PREV_PAGE, new ItemBuilder(Material.ARROW).name(msg(player, "gui.prev_page")).build());
+        if ((page + 1) * perPage < stops.size()) inv.setItem(GuiSlots.NEXT_PAGE, new ItemBuilder(Material.ARROW).name(msg(player, "gui.next_page")).build());
 
         fillBorder(inv);
         addBack(inv, player);

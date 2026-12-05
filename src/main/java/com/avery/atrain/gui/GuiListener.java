@@ -998,11 +998,11 @@ public class GuiListener implements Listener {
             return;
         }
         int page = parsePage(holder);
-        if (slot == 48 && page > 0) {
+        if (slot == GuiSlots.PREV_PAGE && page > 0) {
             gui.openGuideLineList(player, page - 1);
             return;
         }
-        if (slot == 50) {
+        if (slot == GuiSlots.NEXT_PAGE && (page + 1) * 28 < plugin.getLineManager().getAllLines().size()) {
             gui.openGuideLineList(player, page + 1);
             return;
         }
@@ -1035,12 +1035,17 @@ public class GuiListener implements Listener {
             return;
         }
         int page = parsePage(holder);
-        if (slot == 48 && page > 0) {
+        if (slot == GuiSlots.PREV_PAGE && page > 0) {
             gui.openGuideTransferList(player, page - 1);
             return;
         }
-        if (slot == 50) {
-            gui.openGuideTransferList(player, page + 1);
+        if (slot == GuiSlots.NEXT_PAGE) {
+            long transferCount = plugin.getStopManager().getAllStops().stream()
+                    .filter(s -> plugin.getLineManager().getLinesAtStop(s.getId()).size() >= 2)
+                    .count();
+            if ((page + 1) * 28 < transferCount) {
+                gui.openGuideTransferList(player, page + 1);
+            }
             return;
         }
 
@@ -1089,11 +1094,11 @@ public class GuiListener implements Listener {
             gui.openGuidePlanner(player, originId, destId);
             return;
         }
-        if (slot == 48 && page > 0) {
+        if (slot == GuiSlots.PREV_PAGE && page > 0) {
             gui.openGuideSelectStop(player, isOrigin, originId, destId, page - 1);
             return;
         }
-        if (slot == 50) {
+        if (slot == GuiSlots.NEXT_PAGE && (page + 1) * 28 < plugin.getStopManager().getAllStops().size()) {
             gui.openGuideSelectStop(player, isOrigin, originId, destId, page + 1);
             return;
         }

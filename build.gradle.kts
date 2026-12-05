@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "com.avery"
-version = "2.1.0"
+version = "2.1.1"
 
 
 java {
@@ -32,7 +32,9 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    enabled = false // 避免 Windows 中文目錄下 Gradle Test Worker 載入測試類別例外
+    val isWindowsNonAscii = System.getProperty("os.name").lowercase().contains("win") &&
+        projectDir.absolutePath.any { it.code > 127 }
+    enabled = !isWindowsNonAscii
 }
 
 tasks.processResources {

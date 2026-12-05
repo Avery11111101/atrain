@@ -33,15 +33,14 @@ public class EmptyCartListener implements Listener {
 
         if (!(event.getEntered() instanceof Player player)) return;
 
-        // 避免重複賦予
-        if (grimExemptions.containsKey(player.getUniqueId())) return;
-
-        // 給予 Grim Anticheat 豁免權限 (避免在礦車上被誤判)
-        PermissionAttachment attachment = player.addAttachment(plugin);
-        attachment.setPermission("grim.disabled", true);
-        grimExemptions.put(player.getUniqueId(), attachment);
-        player.recalculatePermissions();
-        updateGrimPermissions(player);
+        // 避免重複賦予 Grim Anticheat 豁免權限（但不可提前 return 中斷發車流程）
+        if (!grimExemptions.containsKey(player.getUniqueId())) {
+            PermissionAttachment attachment = player.addAttachment(plugin);
+            attachment.setPermission("grim.disabled", true);
+            grimExemptions.put(player.getUniqueId(), attachment);
+            player.recalculatePermissions();
+            updateGrimPermissions(player);
+        }
 
         if (plugin.getRouteRecordingManager() != null
                 && plugin.getRouteRecordingManager().isRecordingCart(rideable.getUniqueId())) {
@@ -100,6 +99,20 @@ public class EmptyCartListener implements Listener {
                 updateGrimPermissions(player);
             } catch (IllegalArgumentException ignored) {}
         }
+    }
+
+    public void clearAll() {
+        for (Map.Entry<UUID, PermissionAttachment> entry : grimExemptions.entrySet()) {
+            Player player = org.bukkit.Bukkit.getPlayer(entry.getKey());
+            if (player != null && player.isOnline()) {
+                try {
+                    player.removeAttachment(entry.getValue());
+                    player.recalculatePermissions();
+                    updateGrimPermissions(player);
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
+        grimExemptions.clear();
     }
 
     private void updateGrimPermissions(Player player) {

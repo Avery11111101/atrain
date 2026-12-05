@@ -58,6 +58,8 @@ public final class AtrainPlugin extends JavaPlugin {
     private BindPlatformManager bindPlatformManager;
     private GuiManager guiManager;
     private StationAutoStopListener stationAutoStopListener;
+    private StationDisplayListener stationDisplayListener;
+    private EmptyCartListener emptyCartListener;
     private PlayerInteractListener playerInteractListener;
     private VehicleListener vehicleListener;
     private TrainController trainController;
@@ -115,8 +117,10 @@ public final class AtrainPlugin extends JavaPlugin {
         pm.registerEvents(stationAutoStopListener, this);
         pm.registerEvents(new ChatInputListener(this), this);
         pm.registerEvents(new PlayerQuitListener(this), this);
-        pm.registerEvents(new StationDisplayListener(this), this);
-        pm.registerEvents(new EmptyCartListener(this), this);
+        stationDisplayListener = new StationDisplayListener(this);
+        pm.registerEvents(stationDisplayListener, this);
+        emptyCartListener = new EmptyCartListener(this);
+        pm.registerEvents(emptyCartListener, this);
         pm.registerEvents(new StationBlockListener(this), this);
         pm.registerEvents(new GuiListener(this), this);
         pm.registerEvents(new com.avery.atrain.listener.PlayerJoinListener(this), this);
@@ -189,9 +193,11 @@ public final class AtrainPlugin extends JavaPlugin {
             routeRecordingManager.clearAll();
         }
         if (hangRailTask != null) hangRailTask.stop();
+        if (stationDisplayListener != null) stationDisplayListener.stop();
         if (vehicleListener != null) vehicleListener.getHangRailHandler().restoreAll();
         stationAutoStopListener.clearAll();
-        TrainTaskRegistry.cancelAllTasks();
+        if (emptyCartListener != null) emptyCartListener.clearAll();
+        TrainTaskRegistry.shutdownAllTasks();
         dataStore.save();
         if (speedBlockManager != null) speedBlockManager.save();
         if (blueMapManager != null) blueMapManager.disable();
@@ -237,23 +243,44 @@ public final class AtrainPlugin extends JavaPlugin {
     }
 
     public void reloadAll() {
-        if (trainController != null) trainController.clearAll();
-        if (cinematicTransitManager != null) cinematicTransitManager.clearAll();
+        if (trainController != null) {
+            trainController.stop();
+            trainController.clearAll();
+        }
+        if (cinematicTransitManager != null) {
+            cinematicTransitManager.stop();
+            cinematicTransitManager.clearAll();
+        }
         if (routeRecordingManager != null) {
             routeRecordingManager.stopAllForReload();
         }
-        if (routeRecordingManager != null) routeRecordingManager.start();
         if (vehicleListener != null) vehicleListener.getHangRailHandler().restoreAll();
         stationAutoStopListener.clearAll();
-        TrainTaskRegistry.cancelAllTasks();
+        if (emptyCartListener != null) emptyCartListener.clearAll();
+        TrainTaskRegistry.shutdownAllTasks();
         chatInputManager.clearAll();
         bindPlatformManager.clearAll();
-        dataStore.save();
+
         configManager.load();
         languageManager.load();
         dataStore.load();
+        routeManager.load();
         speedBlockManager.load();
         stopManager.rebuildSpatialIndex();
+
+        if (trainController != null && configManager.isTrainControlEnabled()) {
+            trainController.start();
+        }
+        if (cinematicTransitManager != null && configManager.isCinematicTransitEnabled()) {
+            cinematicTransitManager.start();
+        }
+        if (routeRecordingManager != null) {
+            routeRecordingManager.start();
+        }
+        if (stationDisplayListener != null) {
+            stationDisplayListener.reload();
+        }
+
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.hasPermission("atrain.admin")) {
                 TextUtil.send(player, languageManager.get(player, "plugin.reload"));

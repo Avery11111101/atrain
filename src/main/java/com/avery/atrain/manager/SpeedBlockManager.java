@@ -83,15 +83,16 @@ public class SpeedBlockManager {
     }
 
     /**
-     * 解析調速鑽石塊設定；世界內已擺放但未登記者會以預設值自動登記。
-     * 呼叫端須已確認該柱有鐵軌（例如經 {@link #getUnderRail} 或路徑探查）。
+     * 解析調速鑽石塊設定；若尚未登錄則以預設值推算唯讀實例，避免在 1-tick 行駛迴圈中同步寫檔。
      */
     public SpeedBlock resolveAt(Block diamond) {
         if (diamond == null || diamond.getType() != Material.DIAMOND_BLOCK) return null;
         SpeedBlock existing = getAt(diamond);
         if (existing != null) return existing;
         var cfg = plugin.getConfigManager();
-        return getOrCreate(diamond, cfg.getSpeedBlockDefault(), cfg.getSpeedBlockDefaultRamp());
+        return new SpeedBlock(diamond.getWorld().getName(),
+                diamond.getX(), diamond.getY(), diamond.getZ(),
+                cfg.getSpeedBlockDefault(), cfg.getSpeedBlockDefaultRamp());
     }
 
     public void set(Block block, double speed, int ramp) {

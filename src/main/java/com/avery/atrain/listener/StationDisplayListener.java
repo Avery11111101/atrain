@@ -21,15 +21,29 @@ public class StationDisplayListener implements Listener {
 
     private final AtrainPlugin plugin;
     private final Map<UUID, String> lastStopId = new ConcurrentHashMap<>();
+    private org.bukkit.scheduler.BukkitTask refreshTask;
 
     public StationDisplayListener(AtrainPlugin plugin) {
         this.plugin = plugin;
         scheduleRefreshTask();
     }
 
-    private void scheduleRefreshTask() {
+    public void scheduleRefreshTask() {
+        stop();
         long interval = plugin.getConfigManager().getStationDisplayIntervalTicks();
-        Bukkit.getScheduler().runTaskTimer(plugin, this::refreshAll, interval, interval);
+        refreshTask = Bukkit.getScheduler().runTaskTimer(plugin, this::refreshAll, interval, interval);
+    }
+
+    public void reload() {
+        lastStopId.clear();
+        scheduleRefreshTask();
+    }
+
+    public void stop() {
+        if (refreshTask != null) {
+            refreshTask.cancel();
+            refreshTask = null;
+        }
     }
 
     /** 僅在跨方塊移動時檢查，避免轉頭/微調視角每秒觸發 20+ 次 */
@@ -40,6 +54,7 @@ public class StationDisplayListener implements Listener {
 
         Location from = event.getFrom();
         Location to = event.getTo();
+        if (to.getWorld() == null) return;
         if (from.getBlockX() == to.getBlockX()
                 && from.getBlockY() == to.getBlockY()
                 && from.getBlockZ() == to.getBlockZ()) {

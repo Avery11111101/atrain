@@ -44,12 +44,14 @@ public final class RailUtil {
             if (dirs.isEmpty()) {
                 var shape = rail.getShape();
                 switch (shape) {
-                    case NORTH_SOUTH -> { dirs.add(new Vector(0, 0, 1)); dirs.add(new Vector(0, 0, -1)); }
-                    case EAST_WEST -> { dirs.add(new Vector(1, 0, 0)); dirs.add(new Vector(-1, 0, 0)); }
-                    case ASCENDING_NORTH -> dirs.add(new Vector(0, 0, -1));
-                    case ASCENDING_SOUTH -> dirs.add(new Vector(0, 0, 1));
-                    case ASCENDING_EAST -> dirs.add(new Vector(1, 0, 0));
-                    case ASCENDING_WEST -> dirs.add(new Vector(-1, 0, 0));
+                    case NORTH_SOUTH, ASCENDING_NORTH, ASCENDING_SOUTH -> {
+                        dirs.add(new Vector(0, 0, 1));
+                        dirs.add(new Vector(0, 0, -1));
+                    }
+                    case EAST_WEST, ASCENDING_EAST, ASCENDING_WEST -> {
+                        dirs.add(new Vector(1, 0, 0));
+                        dirs.add(new Vector(-1, 0, 0));
+                    }
                     default -> {
                         dirs.add(new Vector(0, 0, 1));
                         dirs.add(new Vector(0, 0, -1));
@@ -66,12 +68,14 @@ public final class RailUtil {
         List<BlockFace> faces = new ArrayList<>();
         var shape = rail.getShape();
         switch (shape) {
-            case NORTH_SOUTH -> { faces.add(BlockFace.NORTH); faces.add(BlockFace.SOUTH); }
-            case EAST_WEST -> { faces.add(BlockFace.EAST); faces.add(BlockFace.WEST); }
-            case ASCENDING_NORTH -> faces.add(BlockFace.NORTH);
-            case ASCENDING_SOUTH -> faces.add(BlockFace.SOUTH);
-            case ASCENDING_EAST -> faces.add(BlockFace.EAST);
-            case ASCENDING_WEST -> faces.add(BlockFace.WEST);
+            case NORTH_SOUTH, ASCENDING_NORTH, ASCENDING_SOUTH -> {
+                faces.add(BlockFace.NORTH);
+                faces.add(BlockFace.SOUTH);
+            }
+            case EAST_WEST, ASCENDING_EAST, ASCENDING_WEST -> {
+                faces.add(BlockFace.EAST);
+                faces.add(BlockFace.WEST);
+            }
             case SOUTH_EAST -> { faces.add(BlockFace.SOUTH); faces.add(BlockFace.EAST); }
             case SOUTH_WEST -> { faces.add(BlockFace.SOUTH); faces.add(BlockFace.WEST); }
             case NORTH_EAST -> { faces.add(BlockFace.NORTH); faces.add(BlockFace.EAST); }
@@ -92,7 +96,9 @@ public final class RailUtil {
     }
 
     public static Block findRailBlock(Location loc) {
-        if (loc == null) return null;
+        if (loc == null || loc.getWorld() == null) return null;
+        World w = loc.getWorld();
+        if (!w.isChunkLoaded(loc.getBlockX() >> 4, loc.getBlockZ() >> 4)) return null;
         Block at = loc.getBlock();
         if (isRailMaterial(at.getType())) return at;
         Block below = at.getRelative(BlockFace.DOWN);
@@ -173,9 +179,18 @@ public final class RailUtil {
         Block rail = findRailBlock(loc);
         if (rail != null && rail.getBlockData() instanceof Rail r) {
             Vector move = horiz.clone();
-            switch (r.getShape()) {
-                case ASCENDING_NORTH, ASCENDING_SOUTH, ASCENDING_EAST, ASCENDING_WEST -> move.setY(1);
-                default -> move.setY(0);
+            Vector ascendDir = switch (r.getShape()) {
+                case ASCENDING_NORTH -> new Vector(0, 0, -1);
+                case ASCENDING_SOUTH -> new Vector(0, 0, 1);
+                case ASCENDING_EAST -> new Vector(1, 0, 0);
+                case ASCENDING_WEST -> new Vector(-1, 0, 0);
+                default -> null;
+            };
+            if (ascendDir != null) {
+                double dot = horiz.dot(ascendDir);
+                move.setY(dot > 0.1 ? 1 : (dot < -0.1 ? -1 : 0));
+            } else {
+                move.setY(0);
             }
             if (move.lengthSquared() > 0.0001) return move.normalize();
         }
@@ -266,25 +281,36 @@ public final class RailUtil {
      * 會追蹤高度變化，只看自身路徑，避免立體交叉誤判上/下層結構為障礙。
      */
     public static boolean isRailPathBlocked(Location loc, Vector direction, int lookahead) {
-        if (direction == null) return false;
+        if (direction == null || lookahead <= 0) return false;
         Vector flat = direction.clone();
         flat.setY(0);
         if (flat.lengthSquared() < 0.001) return false;
-        Vector step = dominantAxis(flat.normalize());
 
-        Block current = findRailBlock(loc);
-        if (current == null) return false;
-        for (int i = 1; i <= lookahead; i++) {
-            Block base = current.getRelative(
-                    (int) step.getX(), (int) step.getY(), (int) step.getZ());
-            Block next = railAtColumn(base);
-            if (next == null) {
-                // 軌道到盡頭：正前方車身高度有實體牆才算阻擋
-                return base.getType().isSolid() && !isRailMaterial(base.getType());
-            }
+        Block start = findRailBlock(loc);
+        if (start == null) return false;
+
+        List<Block> path = walkRailPath(start, flat, lookahead);
+        Block prev = start;
+        for (Block next : path) {
+            if (!next.getWorld().isChunkLoaded(next.getX() >> 4, next.getZ() >> 4)) return false;
             Block body = next.getRelative(BlockFace.UP);
             if (body.getType().isSolid() && !isRailMaterial(body.getType())) return true;
-            current = next;
+            prev = next;
+        }
+        // 軌道提早結束時，僅檢查最後一格正前方車身高度是否有實體牆
+        if (path.size() < lookahead) {
+            Vector tailDir = path.isEmpty() ? flat : new Vector(
+                    prev.getX() - (path.size() >= 2 ? path.get(path.size() - 2).getX() : start.getX()),
+                    0,
+                    prev.getZ() - (path.size() >= 2 ? path.get(path.size() - 2).getZ() : start.getZ()));
+            if (tailDir.lengthSquared() > 0.001) {
+                Vector step = dominantAxis(tailDir.normalize());
+                Block ahead = prev.getRelative((int) step.getX(), (int) step.getY(), (int) step.getZ());
+                if (ahead.getWorld().isChunkLoaded(ahead.getX() >> 4, ahead.getZ() >> 4)) {
+                    Block aheadBody = ahead.getRelative(BlockFace.UP);
+                    return aheadBody.getType().isSolid() && !isRailMaterial(aheadBody.getType());
+                }
+            }
         }
         return false;
     }
@@ -414,7 +440,9 @@ public final class RailUtil {
         for (int dy = verticalRange; dy >= -verticalRange; dy--) {
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
-                    Block b = w.getBlockAt(bx + dx, baseY + dy, bz + dz);
+                    int tx = bx + dx, tz = bz + dz;
+                    if (!w.isChunkLoaded(tx >> 4, tz >> 4)) continue;
+                    Block b = w.getBlockAt(tx, baseY + dy, tz);
                     if (!isRailMaterial(b.getType())) continue;
                     double d = cartPositionOnRail(b).distanceSquared(loc);
                     if (d < bestDist) {
