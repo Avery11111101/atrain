@@ -1169,12 +1169,24 @@ public class GuiManager {
         Inventory inv = Bukkit.createInventory(holder, 54, TextUtil.component("§b路線詳情: " + line.getFormattedName()));
         holder.setInventory(inv);
 
+        boolean isAdmin = player.hasPermission("atrain.admin");
         List<String> stopIds = line.getStopIds();
         int slot = 10;
         for (int i = 0; i < Math.min(28, stopIds.size()); i++) {
             if (slot % 9 == 8) slot += 2;
             String stopId = stopIds.get(i);
             Stop stop = plugin.getStopManager().getStop(stopId);
+            if (stop != null && !stop.canAccess(player.getUniqueId(), isAdmin)) {
+                List<String> maskedLore = new ArrayList<>();
+                maskedLore.add("§7順序: §f第 " + (i + 1) + " 站");
+                maskedLore.add("§c此為私人車站，您沒有存取權限");
+                inv.setItem(slot, new ItemBuilder(Material.BARRIER)
+                        .name("§8[私人車站]")
+                        .lore(maskedLore)
+                        .build());
+                slot++;
+                continue;
+            }
             String stopName = stop != null ? stop.getDisplayName() : stopId;
 
             List<Line> linesAtStop = plugin.getLineManager().getLinesAtStop(stopId);
@@ -1213,8 +1225,10 @@ public class GuiManager {
         Inventory inv = Bukkit.createInventory(holder, 54, TextUtil.component(msg(player, "gui.guide_transfers.title")));
         holder.setInventory(inv);
 
+        boolean isAdmin = player.hasPermission("atrain.admin");
         List<Stop> transferStops = new ArrayList<>();
         for (Stop stop : plugin.getStopManager().getAllStops()) {
+            if (!stop.canAccess(player.getUniqueId(), isAdmin)) continue;
             if (plugin.getLineManager().getLinesAtStop(stop.getId()).size() >= 2 || !stop.getKeyStations().isEmpty()) {
                 transferStops.add(stop);
             }
@@ -1315,7 +1329,13 @@ public class GuiManager {
         Inventory inv = Bukkit.createInventory(holder, 54, TextUtil.component(title));
         holder.setInventory(inv);
 
-        List<Stop> stops = new ArrayList<>(plugin.getStopManager().getAllStops());
+        boolean isAdmin = player.hasPermission("atrain.admin");
+        List<Stop> stops = new ArrayList<>();
+        for (Stop stop : plugin.getStopManager().getAllStops()) {
+            if (stop.canAccess(player.getUniqueId(), isAdmin)) {
+                stops.add(stop);
+            }
+        }
         Location pLoc = player.getLocation();
 
         int perPage = 28, start = page * perPage;

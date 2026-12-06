@@ -150,6 +150,16 @@ public class StationAutoStopListener implements Listener {
         return false;
     }
 
+    /** 若指定礦車目前位於未發車的站內停靠群組中，回傳對應站點 */
+    public Stop getDwellingStop(UUID cartId) {
+        if (cartId == null) return null;
+        StationDwellGroup group = cartToGroup.get(cartId);
+        if (group != null && group.active) {
+            return group.stop;
+        }
+        return null;
+    }
+
     private void beginDwell(Minecart cart, Stop stop) {
         if (cart == null || !cart.isValid() || cart.isDead() || stop == null) return;
         UUID cartId = cart.getUniqueId();

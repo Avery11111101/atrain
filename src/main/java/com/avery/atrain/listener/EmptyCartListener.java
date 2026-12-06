@@ -89,6 +89,20 @@ public class EmptyCartListener implements Listener {
                     }
                 }
             }
+            if (stop == null) {
+                if (plugin.getTrainController() != null) {
+                    stop = plugin.getTrainController().getDwellingStop(rideable.getUniqueId());
+                }
+                if (stop == null && plugin.getStationAutoStopListener() != null) {
+                    stop = plugin.getStationAutoStopListener().getDwellingStop(rideable.getUniqueId());
+                }
+                if (stop != null) {
+                    Location primaryLoc = stop.getPrimaryRailLocation();
+                    if (primaryLoc != null) {
+                        platformLoc = primaryLoc;
+                    }
+                }
+            }
             if (stop != null && !spawnManager.verifyAndChargeBoarding(player, stop, platformLoc)) {
                 event.setCancelled(true);
                 return;

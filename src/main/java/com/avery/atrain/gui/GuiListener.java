@@ -1104,6 +1104,20 @@ public class GuiListener implements Listener {
         }
     }
 
+    private boolean canAccessStopOrDeny(Player player, String stopId) {
+        if (stopId == null) return false;
+        Stop stop = plugin.getStopManager().getStop(stopId);
+        if (stop == null) {
+            TextUtil.send(player, "§c找不到該站點資料。");
+            return false;
+        }
+        if (!stop.canAccess(player.getUniqueId(), player.hasPermission("atrain.admin"))) {
+            TextUtil.send(player, "<red>此為私人車站，您沒有存取權限。");
+            return false;
+        }
+        return true;
+    }
+
     private void handleGuideLineDetail(Player player, int slot, GuiHolder holder, GuiManager gui, InventoryClickEvent event) {
         if (isBackSlot(event.getInventory(), slot)) {
             gui.openGuideLineList(player, 0);
@@ -1112,6 +1126,10 @@ public class GuiListener implements Listener {
 
         String stopId = holder.get("stop_" + slot);
         if (stopId != null) {
+            if (!canAccessStopOrDeny(player, stopId)) {
+                player.closeInventory();
+                return;
+            }
             if (event.isRightClick()) {
                 gui.openGuidePlanner(player, null, stopId);
             } else {
@@ -1131,8 +1149,10 @@ public class GuiListener implements Listener {
             return;
         }
         if (slot == GuiSlots.NEXT_PAGE) {
+            boolean isAdmin = player.hasPermission("atrain.admin");
             long transferCount = plugin.getStopManager().getAllStops().stream()
-                    .filter(s -> plugin.getLineManager().getLinesAtStop(s.getId()).size() >= 2)
+                    .filter(s -> s.canAccess(player.getUniqueId(), isAdmin))
+                    .filter(s -> plugin.getLineManager().getLinesAtStop(s.getId()).size() >= 2 || !s.getKeyStations().isEmpty())
                     .count();
             if ((page + 1) * 28 < transferCount) {
                 gui.openGuideTransferList(player, page + 1);
@@ -1142,6 +1162,10 @@ public class GuiListener implements Listener {
 
         String stopId = holder.get("stop_" + slot);
         if (stopId != null) {
+            if (!canAccessStopOrDeny(player, stopId)) {
+                player.closeInventory();
+                return;
+            }
             if (event.isRightClick()) {
                 gui.openGuidePlanner(player, null, stopId);
             } else {
@@ -1164,6 +1188,10 @@ public class GuiListener implements Listener {
             case 15 -> gui.openGuideSelectStop(player, false, originId, destId, 0);
             case 22 -> {
                 if (originId != null && destId != null && !originId.equals(destId)) {
+                    if (!canAccessStopOrDeny(player, originId) || !canAccessStopOrDeny(player, destId)) {
+                        player.closeInventory();
+                        return;
+                    }
                     var plan = plugin.getRoutePlannerService().calculateRoute(originId, destId);
                     gui.openGuidePlannerResult(player, plan);
                 }
@@ -1189,13 +1217,23 @@ public class GuiListener implements Listener {
             gui.openGuideSelectStop(player, isOrigin, originId, destId, page - 1);
             return;
         }
-        if (slot == GuiSlots.NEXT_PAGE && (page + 1) * 28 < plugin.getStopManager().getAllStops().size()) {
-            gui.openGuideSelectStop(player, isOrigin, originId, destId, page + 1);
+        if (slot == GuiSlots.NEXT_PAGE) {
+            boolean isAdmin = player.hasPermission("atrain.admin");
+            long accessibleCount = plugin.getStopManager().getAllStops().stream()
+                    .filter(s -> s.canAccess(player.getUniqueId(), isAdmin))
+                    .count();
+            if ((page + 1) * 28 < accessibleCount) {
+                gui.openGuideSelectStop(player, isOrigin, originId, destId, page + 1);
+            }
             return;
         }
 
         String stopId = holder.get("stop_" + slot);
         if (stopId != null) {
+            if (!canAccessStopOrDeny(player, stopId)) {
+                player.closeInventory();
+                return;
+            }
             if (isOrigin) {
                 gui.openGuidePlanner(player, stopId, destId);
             } else {
@@ -1210,12 +1248,20 @@ public class GuiListener implements Listener {
 
         if (slot == 38) { // 🚀 開始即時導航
             if (originId != null && destId != null) {
+                if (!canAccessStopOrDeny(player, originId) || !canAccessStopOrDeny(player, destId)) {
+                    player.closeInventory();
+                    return;
+                }
                 var plan = plugin.getRoutePlannerService().calculateRoute(originId, destId);
                 plugin.getActiveNavigationManager().startNavigation(player, plan);
                 player.closeInventory();
             }
         } else if (slot == 40) { // 📢 分享至聊天室
             if (originId != null && destId != null) {
+                if (!canAccessStopOrDeny(player, originId) || !canAccessStopOrDeny(player, destId)) {
+                    player.closeInventory();
+                    return;
+                }
                 var plan = plugin.getRoutePlannerService().calculateRoute(originId, destId);
                 if (plan.found()) {
                     StringBuilder sb = new StringBuilder();

@@ -260,6 +260,14 @@ public class TrainController {
         return false;
     }
 
+    /** 若指定礦車所屬群組當前正於某站點停靠倒數中，回傳該停靠站點 */
+    public Stop getDwellingStop(UUID cartId) {
+        if (cartId == null || !plugin.getConfigManager().isTrainControlEnabled()) return null;
+        List<RideableMinecart> group = getGroupCarts(cartId);
+        if (group.isEmpty() || !isGroupDwelling(group)) return null;
+        return stopAtHead(group);
+    }
+
     /** 檢查指定站點與方向上是否存在正在停靠倒數且未滿編的物理編組 */
     public boolean isGroupDwellingAt(Stop stop, TravelDirection dir, int maxCars) {
         return !findDwellingGroupAt(stop, dir, maxCars).isEmpty();
