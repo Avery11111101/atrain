@@ -1,6 +1,7 @@
 package com.avery.atrain.manager;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.economy.FareResult;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.util.RailUtil;
 import com.avery.atrain.util.StationUtil;
@@ -29,6 +30,7 @@ public class CartSpawnManager {
     private final Map<UUID, Integer> despawnTaskIds = new ConcurrentHashMap<>();
 
     private final Set<UUID> pendingMounts = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, UUID> preAuthorizedRiderByCart = new ConcurrentHashMap<>();
 
     private record SpawnRequest(Player player, Block clickedRail) {}
     private final Map<String, java.util.Queue<SpawnRequest>> spawnQueues = new ConcurrentHashMap<>();
@@ -68,6 +70,12 @@ public class CartSpawnManager {
             return false;
         }
 
+        var fareService = plugin.getFareService();
+        if (fareService != null && !fareService.canBoard(player, stop)) {
+            TextUtil.send(player, "<red>此為私人車站，您沒有搭乘權限。");
+            return false;
+        }
+
         long now = plugin.getServer().getCurrentTick();
         long last = lastSpawnTick.getOrDefault(player.getUniqueId(), 0L);
         if (now - last < cfg.getCartSpawnCooldownTicks()) {
@@ -81,12 +89,91 @@ public class CartSpawnManager {
             return false;
         }
 
+        if (!verifyAndChargeBoarding(player, stop, clicked.getLocation())) {
+            return false;
+        }
+
         // 搜尋可用、未被佔用之鐵軌格，防止礦車重疊
         Block spawnRail = findAvailableRailBlock(rail, stop);
 
         performSpawn(player, spawnRail, stop);
         lastSpawnTick.put(player.getUniqueId(), now);
         return true;
+    }
+
+    /**
+     * 執行車站搭乘權限與票價扣款驗證，並發送扣款／站主收款通知。
+     */
+    public boolean verifyAndChargeBoarding(Player player, Stop stop, Location at) {
+        if (player == null || stop == null) {
+            return false;
+        }
+        var fareService = plugin.getFareService();
+        if (fareService == null) {
+            return true;
+        }
+        if (!fareService.canBoard(player, stop)) {
+            TextUtil.send(player, "<red>此為私人車站，您沒有搭乘權限。");
+            return false;
+        }
+        Stop nextStop = resolveNextStopForBoarding(stop, at);
+        FareResult fareResult = fareService.tryChargeBoarding(player, stop, nextStop);
+        if (!fareResult.allowed()) {
+            if (FareResult.REASON_PRIVATE_DENIED.equals(fareResult.reasonCode())) {
+                TextUtil.send(player, "<red>此為私人車站，您沒有搭乘權限。");
+            } else {
+                TextUtil.send(player, "<red>餘額不足！本次搭乘需支付 <gold>"
+                        + TextUtil.escapePlain(fareResult.formattedAmount()) + "<red>。");
+            }
+            return false;
+        }
+        if (fareResult.charged()) {
+            TextUtil.send(player, "<green>已支付車資 <gold>"
+                    + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
+            if (plugin.getConfigManager().isEconomyPayStationOwner()
+                    && stop.getOwnerUuid() != null
+                    && !stop.isOwnedBy(player.getUniqueId())) {
+                Player owner = Bukkit.getPlayer(stop.getOwnerUuid());
+                if (owner != null && owner.isOnline()) {
+                    TextUtil.send(owner, "<green>玩家 <white>" + TextUtil.escapePlain(player.getName())
+                            + " <green>搭乘了您的車站 <gold>" + TextUtil.escapePlain(stop.getDisplayName())
+                            + "<green>，您獲得車資 <gold>" + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 消費一次由生車流程核發的預先驗票資格（僅限同一玩家與同一礦車）。
+     */
+    public boolean consumePreAuthorizedRider(UUID cartId, UUID playerId) {
+        if (cartId == null || playerId == null) {
+            return false;
+        }
+        return preAuthorizedRiderByCart.remove(cartId, playerId);
+    }
+
+    private Stop resolveNextStopForBoarding(Stop origin, Location at) {
+        StopManager stopMgr = plugin.getStopManager();
+        Stop next = stopMgr.resolveNextStop(origin, at);
+        if (next != null) {
+            return next;
+        }
+        String nextName = stopMgr.resolveDisplayNext(origin, at);
+        if (nextName == null || nextName.isBlank()) {
+            return null;
+        }
+        Stop byId = stopMgr.getStop(nextName);
+        if (byId != null) {
+            return byId;
+        }
+        for (Stop candidate : stopMgr.getAllStops()) {
+            if (nextName.equals(candidate.getDisplayName())) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /** 搜尋未被礦車佔用的鐵軌格，避免重疊 */
@@ -151,6 +238,7 @@ public class CartSpawnManager {
             entity.setMaxSpeed((float) cfg.getCartSpeed());
             plugin.markAsManagedCart(entity);
         });
+        preAuthorizedRiderByCart.put(cart.getUniqueId(), player.getUniqueId());
 
         scheduleEmptyDespawn(cart);
         if (stop != null) {
@@ -171,7 +259,10 @@ public class CartSpawnManager {
         pendingMounts.add(cart.getUniqueId());
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             pendingMounts.remove(cart.getUniqueId());
-            if (!cart.isValid() || cart.isDead()) return;
+            if (!cart.isValid() || cart.isDead()) {
+                preAuthorizedRiderByCart.remove(cart.getUniqueId());
+                return;
+            }
             if (player.isInsideVehicle()) return;
             cart.addPassenger(player);
             cancelDespawn(cart.getUniqueId());
@@ -183,8 +274,12 @@ public class CartSpawnManager {
         if (cart == null || cart.isDead()) return;
         cancelDespawn(cart.getUniqueId());
         plugin.getServer().getScheduler().runTask(plugin, () -> {
-            if (!cart.isValid() || cart.isDead()) return;
+            if (!cart.isValid() || cart.isDead()) {
+                preAuthorizedRiderByCart.remove(cart.getUniqueId());
+                return;
+            }
             if (!cart.getPassengers().isEmpty()) return;
+            preAuthorizedRiderByCart.remove(cart.getUniqueId());
             cart.remove();
         });
     }
@@ -196,9 +291,13 @@ public class CartSpawnManager {
         int delay = plugin.getConfigManager().getDespawnDelay();
         int taskId = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             despawnTaskIds.remove(cart.getUniqueId());
-            if (!cart.isValid() || cart.isDead()) return;
+            if (!cart.isValid() || cart.isDead()) {
+                preAuthorizedRiderByCart.remove(cart.getUniqueId());
+                return;
+            }
             if (!cart.getPassengers().isEmpty()) return;
             if (!isManagedStationCart(cart)) return;
+            preAuthorizedRiderByCart.remove(cart.getUniqueId());
             cart.remove();
         }, delay).getTaskId();
         despawnTaskIds.put(cart.getUniqueId(), taskId);

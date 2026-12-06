@@ -1,6 +1,8 @@
 package com.avery.atrain.listener;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.manager.CartSpawnManager;
+import com.avery.atrain.model.Stop;
 import com.avery.atrain.train.TrainTaskRegistry;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.minecart.RideableMinecart;
@@ -25,13 +27,29 @@ public class EmptyCartListener implements Listener {
         this.plugin = plugin;
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onEnter(VehicleEnterEvent event) {
         if (!(event.getVehicle() instanceof RideableMinecart rideable)) return;
         if (!plugin.isManagedCart(rideable)) return;
-        plugin.getCartSpawnManager().cancelDespawn(rideable.getUniqueId());
 
-        if (!(event.getEntered() instanceof Player player)) return;
+        CartSpawnManager spawnManager = plugin.getCartSpawnManager();
+        if (!(event.getEntered() instanceof Player player)) {
+            spawnManager.cancelDespawn(rideable.getUniqueId());
+            return;
+        }
+
+        boolean isRecordingCart = plugin.getRouteRecordingManager() != null
+                && plugin.getRouteRecordingManager().isRecordingCart(rideable.getUniqueId());
+        if (!isRecordingCart
+                && !spawnManager.consumePreAuthorizedRider(rideable.getUniqueId(), player.getUniqueId())) {
+            Stop stop = plugin.getStopManager().getStopAtRail(rideable.getLocation());
+            if (stop != null && !spawnManager.verifyAndChargeBoarding(player, stop, rideable.getLocation())) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+
+        spawnManager.cancelDespawn(rideable.getUniqueId());
 
         // 避免重複賦予 Grim Anticheat 豁免權限（但不可提前 return 中斷發車流程）
         if (!grimExemptions.containsKey(player.getUniqueId())) {
@@ -42,8 +60,7 @@ public class EmptyCartListener implements Listener {
             updateGrimPermissions(player);
         }
 
-        if (plugin.getRouteRecordingManager() != null
-                && plugin.getRouteRecordingManager().isRecordingCart(rideable.getUniqueId())) {
+        if (isRecordingCart) {
             return;
         }
         if (plugin.getConfigManager().isCinematicTransitEnabled()

@@ -1,6 +1,7 @@
 package com.avery.atrain.listener;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.model.Stop;
 import com.avery.atrain.util.StationUtil;
 import com.avery.atrain.util.TextUtil;
 import org.bukkit.block.Block;
@@ -41,18 +42,30 @@ public class StationBlockListener implements Listener {
         }
     }
 
-    /** 已註冊的金磚站點、調速鑽石塊僅允許具 atrain.block.break 者破壞 */
+    /** 已註冊的金磚站點僅允許站點擁有者（atrain.station.own）或具管理權限者破壞；調速鑽石塊僅允許具 atrain.block.break 者破壞 */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBreakProtect(BlockBreakEvent event) {
         if (!(event.getPlayer() instanceof org.bukkit.entity.Player player)) return;
         Block block = event.getBlock();
 
-        boolean protectedGold = StationUtil.isGoldBlock(block.getType())
-                && plugin.getStopManager().isProtectedGold(block);
+        Stop goldStop = StationUtil.isGoldBlock(block.getType())
+                ? plugin.getStopManager().findStopOwningGold(block)
+                : null;
+        boolean protectedGold = goldStop != null;
         boolean protectedSpeed = StationUtil.isSpeedBlock(block.getType())
                 && plugin.getSpeedBlockManager().getAt(block) != null;
 
         if (!protectedGold && !protectedSpeed) return;
+
+        if (protectedGold) {
+            boolean canBreak = player.hasPermission("atrain.block.break")
+                    || plugin.getStopManager().canManageStop(player, goldStop);
+            if (!canBreak) {
+                event.setCancelled(true);
+                TextUtil.send(player, plugin.getLanguageManager().get(player, "error.block_protected"));
+            }
+            return;
+        }
 
         if (!player.hasPermission("atrain.block.break")) {
             event.setCancelled(true);

@@ -141,8 +141,43 @@ public class StopManager {
         return Math.abs(g[0] - x) <= 1 && Math.abs(g[1] - y) <= 1 && Math.abs(g[2] - z) <= 1;
     }
 
+    /** 檢查玩家是否有權管理（編輯或拆除）指定站點 */
+    public boolean canManageStop(Player player, Stop stop) {
+        if (player == null) return false;
+        if (player.hasPermission("atrain.admin") || player.hasPermission("atrain.station.edit")) {
+            return true;
+        }
+        return stop != null
+                && player.hasPermission("atrain.station.own")
+                && stop.isOwnedBy(player.getUniqueId());
+    }
+
+    /** 檢查玩家是否有權在指定金磚位置建立或編輯所連通的站點 */
+    public boolean hasPermissionToRegisterAt(Player player, Block gold) {
+        if (player == null || gold == null) return false;
+        if (player.hasPermission("atrain.admin") || player.hasPermission("atrain.station.edit")) {
+            return true;
+        }
+        if (!player.hasPermission("atrain.station.own")) {
+            return false;
+        }
+        Set<String> goldKeys = StationUtil.scanConnectedGoldPlatform(gold);
+        if (goldKeys.isEmpty()) return true;
+        for (Stop stop : findAllStopsOwningAnyGold(goldKeys)) {
+            if (!stop.isOwnedBy(player.getUniqueId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** 從點擊的金磚/軌道掃描並建立或更新站點 */
     public RegisterResult registerFromBlock(Block clicked, String defaultName) {
+        return registerFromBlock(clicked, defaultName, null);
+    }
+
+    /** 從點擊的金磚/軌道掃描並建立或更新站點（可記錄建立者擁有權） */
+    public RegisterResult registerFromBlock(Block clicked, String defaultName, Player creator) {
         Block gold = StationUtil.resolveGoldBlock(clicked);
         if (gold == null) return null;
 
@@ -161,6 +196,10 @@ public class StopManager {
         Stop stop = new Stop(id, name, world);
         stop.setGoldBlocks(new ArrayList<>(goldKeys));
         stop.setDwellTimeTicks(plugin.getConfigManager().getDefaultDwellTime());
+        if (creator != null && creator.hasPermission("atrain.station.own")) {
+            stop.setOwnerUuid(creator.getUniqueId());
+            stop.setOwnerName(creator.getName());
+        }
 
         plugin.getDataStore().getStops().put(id, stop);
         plugin.getDataStore().save();
@@ -342,26 +381,47 @@ public class StopManager {
         plugin.getDataStore().save();
     }
 
-    public String getPrevStopName(Line line, String stopId) {
+    public String getPrevStopId(Line line, String stopId) {
         if (line == null) return null;
         int idx = line.getStopIds().indexOf(stopId);
         if (idx < 0) return null;
         if (idx == 0) {
             if (line.isCircular() && line.getStopIds().size() > 1) {
-                return nameOf(line.getStopIds().get(line.getStopIds().size() - 1));
+                return line.getStopIds().get(line.getStopIds().size() - 1);
             }
             return null;
         }
-        return nameOf(line.getStopIds().get(idx - 1));
+        return line.getStopIds().get(idx - 1);
     }
 
-    public String getNextStopName(Line line, String stopId) {
+    public String getNextStopId(Line line, String stopId) {
         if (line == null) return null;
         int idx = line.getStopIds().indexOf(stopId);
         if (idx < 0) return null;
-        if (idx + 1 < line.getStopIds().size()) return nameOf(line.getStopIds().get(idx + 1));
-        if (line.isCircular() && line.getStopIds().size() > 1) return nameOf(line.getStopIds().get(0));
+        if (idx + 1 < line.getStopIds().size()) return line.getStopIds().get(idx + 1);
+        if (line.isCircular() && line.getStopIds().size() > 1) return line.getStopIds().get(0);
         return null;
+    }
+
+    public String getPrevStopName(Line line, String stopId) {
+        String prevId = getPrevStopId(line, stopId);
+        return prevId != null ? nameOf(prevId) : null;
+    }
+
+    public String getNextStopName(Line line, String stopId) {
+        String nextId = getNextStopId(line, stopId);
+        return nextId != null ? nameOf(nextId) : null;
+    }
+
+    /** 依玩家所在月台位置推算該方向下一站 Stop 物件 */
+    public Stop resolveNextStop(Stop stop, Location at) {
+        if (stop == null) return null;
+        Line line = resolveDisplayLine(stop, at);
+        if (line == null) return null;
+        String nextId = isReturnReversed(stop, at)
+                ? getPrevStopId(line, stop.getId())
+                : getNextStopId(line, stop.getId());
+        return nextId != null ? getStop(nextId) : null;
     }
 
     private String nameOf(String stopId) {

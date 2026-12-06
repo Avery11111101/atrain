@@ -22,10 +22,25 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 - 停留時間僅管理員可在 GUI 調整
 - 與連結列車控速搭配時，觸發整列一起停靠與發車
 
+### 線上 SVG 路線圖（內建 Web 伺服器）
+- 內建輕量級網頁路網伺服器（預設埠號 `8765`），無需額外架設網頁服務或依賴第三方地圖插件
+- 瀏覽器開啟 `/` 即可檢視互動式 SVG 路網圖（支援縮放、拖曳、點擊站點查看詳情），並提供 `/map.svg` SVG 向量圖輸出
+- 站點或路線異動時自動更新地圖快取
+
+### 雙向車站看板系統
+- 放置告示牌並於第 1 行輸入 `[atrain]` 或 `[車站]`、第 2 行輸入站點 ID（第 3 行可選填 `auto` / `forward` / `return`），或使用指令綁定即可建立看板
+- 依告示牌所在月台自動辨識去程與回程，即時顯示所屬路線、上一站、目前站別與下一站
+- 右鍵點擊看板可查看站點上下站與票價資訊；站點資料變更時自動同步刷新看板內容
+
+### 玩家自訂車站與票價系統（選配 Vault）
+- 具備 `atrain.station.own` 權限的玩家可建立並管理個人車站（受防破壞保護，僅站主與管理員可編輯拆除）
+- 支援**公開存取**與**私人白名單**管制，可透過站點 GUI 或指令管理允許搭乘的玩家名單
+- 支援三種計費模式：**免費**、**單一固定票價**、**依方塊距離計費**；搭配 Vault 與經濟插件時自動於乘車前扣款，並可設定將票價收益分潤給站主
+
 ## 安裝
 ./gradlew build
 1. **Paper 26.3+**、**Java 25+**
-2. 放入 `plugins/atrain-2.1.0.jar`
+2. 放入 `plugins/atrain-2.1.1.jar`（若需啟用票價扣款與站主分潤，請另行安裝 **Vault** 與經濟插件）
 3. 重啟伺服器
 
 
@@ -38,12 +53,15 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 5. 放礦車上軌：直線跑滿速、彎道/坡道自動減速；多台相鄰會連成一列
 6. （可選）開 `auto_stop` → 整列進站停靠、時間到自動發車
 
-## 指令（管理員選用）
+## 指令（管理員與玩家選用）
 
 | 指令 | 說明 |
 |------|------|
 | `/train` / `/train gui` | 管理介面 |
 | `/train stops` | 站點列表 |
+| `/train web [reload]` | 查詢線上 SVG 路線圖網址，或清除重整地圖快取（`reload` 限管理員） |
+| `/train sign <bind\|unbind\|refresh>` | 綁定、解除綁定或重新整理車站告示牌看板 |
+| `/train station <public\|allow\|disallow\|fare\|info>` | 設定車站公開/白名單存取、票價模式與查詢車站資訊 |
 | `/train version` | 查詢目前與最新版本及動態發布日誌 |
 | `/train update [check\|download] [release\|beta\|auto]` | 檢查與下載最新版本（自動下載至 plugins 目錄並置換舊版 Jar） |
 | `/train reload` | 重新載入（管理員） |
@@ -53,19 +71,21 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 
 ## 權限
 
-所有管理權限**預設僅 OP**；一般玩家預設擁有 `atrain.user` 權限。若要自訂身分組，請用 LuckPerms 授予對應節點。
+管理權限**預設僅 OP**；一般玩家預設擁有 `atrain.user` 與 `atrain.station.own` 權限。若要自訂身分組，請用 LuckPerms 授予對應節點。
 
 | 權限 | 說明 | 預設 |
 |------|------|------|
-| `atrain.user` | 玩家使用 `/tr` 導覽介面、路線規劃與搭乘指引 | 所有人 (`true`) |
+| `atrain.user` | 玩家使用 `/tr` 導覽介面、路線規劃、搭乘指引與查詢線上地圖網址 | 所有人 (`true`) |
+| `atrain.station.own` | 玩家建立、編輯與管理自己的私人車站與看板 | 所有人 (`true`) |
 | `atrain.admin` | 管理員全權（含下方所有子權限） | OP |
 | `atrain.gui` | 開啟 `/train` 管理員主介面、站點/路線列表 | OP |
-| `atrain.station.edit` | 蹲下右鍵編輯金磚站點 | OP |
+| `atrain.station.edit` | 蹲下右鍵編輯與管理全服所有金磚站點 | OP |
+| `atrain.sign.edit` | 放置、綁定、編輯與刷新全服車站看板 | OP |
 | `atrain.speed.edit` | 蹲下右鍵編輯調速鑽石塊 | OP |
 | `atrain.cart.spawn` | 站點右鍵召喚礦車 | OP |
 | `atrain.block.break` | 破壞已註冊的金磚站點與調速鑽石塊 | OP |
 
-已註冊的**金磚**（站點）與**鑽石塊**（調速方塊）受保護，無 `atrain.block.break` 的玩家無法拆除。
+已註冊的**金磚**（站點）僅允許站點擁有者或具 `atrain.block.break`／`atrain.station.edit` 權限者拆除；**鑽石塊**（調速方塊）受 `atrain.block.break` 保護。
 
 ## 設定（`config.yml`）
 
@@ -80,10 +100,21 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 | `settings.auto_stop` | 自動停車開關 | `false` |
 | `settings.default_dwell_time` | 新站停留（tick，auto_stop 開啟時） | `80`（4 秒） |
 | `hang_rail.enabled` | 懸浮軌道 | `false` |
+| `web-map.enabled` | 內建線上 SVG 路線圖伺服器開關 | `true` |
+| `web-map.host` | 網頁伺服器監聽位址 | `"0.0.0.0"` |
+| `web-map.port` | 網頁伺服器埠號 | `8765` |
+| `web-map.title` | 網頁路線圖標題 | `"Atrain 鐵路路線圖"` |
+| `economy.enabled` | 車資扣款與經濟系統整合開關 | `true` |
+| `economy.pay-station-owner` | 私人車站票價收益自動存入站主帳戶 | `true` |
 
 ## 更新日誌
 
-版本紀錄見 [docx/更新日誌.md](docx/更新日誌.md)。
+### v2.1.1
+- **新增線上 SVG 路線圖與內建 Web 伺服器**：提供互動式路網網頁、SVG 向量圖與 `/train web [reload]` 指令。
+- **新增雙向車站看板系統**：支援 `[atrain]` / `[車站]` 告示牌快速綁定與 `/train sign <bind|unbind|refresh>`，自動辨識去回程月台並於資料存檔時同步更新。
+- **新增玩家自訂車站與 Vault 票價系統**：支援 `atrain.station.own` 玩家建站、公開/私人白名單、免費/固定/依距離計費模式、站主分潤、站點 GUI 存取與票價設定，以及 `/train station <public|allow|disallow|fare|info>` 指令。
+
+完整版本紀錄見 [docx/更新日誌.md](docx/更新日誌.md)。
 
 ## 玩家教學
 

@@ -2,6 +2,7 @@ package com.avery.atrain.listener;
 
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.manager.ChatInputManager;
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.util.TextUtil;
 import io.papermc.paper.event.player.AsyncChatEvent;
@@ -53,6 +54,7 @@ public class ChatInputListener implements Listener {
             case STOP_KEY_STATION -> applyKeyStation(player, pending, message);
             case STOP_KEY_DIRECTION -> applyKeyDirection(player, pending, message);
             case STOP_ADMIN_INFO -> applyAdminInfo(player, pending, message);
+            case STOP_FARE_AMOUNT -> applyStopFareAmount(player, pending, message);
             case LINE_CREATE -> applyLineCreate(player, message);
             case LINE_RENAME -> applyLineRename(player, pending, message);
             case LINE_COLOR -> applyLineColor(player, pending, message);
@@ -147,11 +149,22 @@ public class ChatInputListener implements Listener {
     private void applyStopName(Player player, ChatInputManager.Pending pending, String message) {
         Stop stop = requireStop(player, pending);
         if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         if (message.isBlank()) {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.name_empty"));
             return;
         }
         stop.setDisplayName(message.trim());
+        if (plugin.getWebMapServer() != null) {
+            plugin.getWebMapServer().invalidateCache();
+        }
+        if (plugin.getStationSignManager() != null) {
+            plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+        }
         saveAndFinish(player, pending, "stop.name_set", Map.of("name", stop.getDisplayName()));
     }
 
@@ -190,6 +203,58 @@ public class ChatInputListener implements Listener {
         if (stop == null) return;
         stop.setAdminInfo(message.trim());
         saveAndFinish(player, pending, "stop.admin_info_set", Map.of("info", stop.getAdminInfo().isBlank() ? "-" : stop.getAdminInfo()));
+    }
+
+    private void applyStopFareAmount(Player player, ChatInputManager.Pending pending, String message) {
+        Stop stop = requireStop(player, pending);
+        if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
+        double amount;
+        try {
+            amount = Double.parseDouble(message.trim());
+        } catch (NumberFormatException e) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_invalid"));
+            return;
+        }
+        if (!Double.isFinite(amount)) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_invalid"));
+            return;
+        }
+        if (amount < 0.0) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_negative"));
+            return;
+        }
+        if (amount > Stop.MAX_FARE) {
+            TextUtil.send(player, "<red>票價金額不可超過 1,000,000,000。");
+            return;
+        }
+
+        if (stop.getFareMode() == FareMode.PER_BLOCK) {
+            stop.setFarePerBlock(amount);
+        } else {
+            if (stop.getFareMode() == FareMode.FREE) {
+                stop.setFareMode(FareMode.FLAT);
+            }
+            stop.setFlatFare(amount);
+        }
+        if (plugin.getWebMapServer() != null) {
+            plugin.getWebMapServer().invalidateCache();
+        }
+        String modeKey = switch (stop.getFareMode()) {
+            case FREE -> "station.fare_free";
+            case FLAT -> "station.fare_flat";
+            case PER_BLOCK -> "station.fare_per_block";
+        };
+        String modeLabel = plugin.getLanguageManager().get(player, modeKey);
+        String amountStr = amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
+        saveAndFinish(player, pending, "stop.fare_amount_set",
+                Map.of("mode", modeLabel, "amount", amountStr));
     }
 
     private Stop requireStop(Player player, ChatInputManager.Pending pending) {

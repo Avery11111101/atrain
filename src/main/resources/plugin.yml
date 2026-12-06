@@ -2,7 +2,7 @@ name: atrain
 version: '${version}'
 main: com.avery.atrain.AtrainPlugin
 api-version: '26.3'
-softdepend: [BlueMap, GrimAC]
+softdepend: [BlueMap, GrimAC, Vault]
 authors: [Avery]
 description: 金磚站點資訊顯示（零指令、蹲下右鍵操作）
 
@@ -22,6 +22,8 @@ permissions:
     children:
       atrain.gui: true
       atrain.station.edit: true
+      atrain.station.own: true
+      atrain.sign.edit: true
       atrain.speed.edit: true
       atrain.cart.spawn: true
       atrain.block.break: true
@@ -43,4 +45,10 @@ permissions:
     default: op
   atrain.block.break:
     description: 破壞已註冊的金磚站點方塊與調速鑽石塊
+    default: op
+  atrain.station.own:
+    description: 建立與管理自己的車站
+    default: true
+  atrain.sign.edit:
+    description: 建立與編輯車站看板
     default: op

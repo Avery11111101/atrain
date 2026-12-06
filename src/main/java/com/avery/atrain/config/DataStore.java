@@ -1,6 +1,7 @@
 package com.avery.atrain.config;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import org.bukkit.configuration.ConfigurationSection;
@@ -134,6 +135,23 @@ public class DataStore {
             stop.setAdminInfo(ss.getString("admin_info", ""));
             stop.setGoldBlocks(ss.getStringList("gold_blocks"));
             stop.setDisplayBlocks(ss.getStringList("display_blocks"));
+            String ownerUuidStr = ss.getString("owner_uuid");
+            if (ownerUuidStr != null && !ownerUuidStr.isBlank()) {
+                try {
+                    stop.setOwnerUuid(UUID.fromString(ownerUuidStr.trim()));
+                } catch (IllegalArgumentException ignored) {}
+            }
+            stop.setOwnerName(ss.getString("owner_name", ""));
+            stop.setPublicAccess(ss.getBoolean("public_access", true));
+            for (String uuidStr : ss.getStringList("allowed_players")) {
+                if (uuidStr == null || uuidStr.isBlank()) continue;
+                try {
+                    stop.addAllowedPlayer(UUID.fromString(uuidStr.trim()));
+                } catch (IllegalArgumentException ignored) {}
+            }
+            stop.setFareMode(FareMode.fromString(ss.getString("fare_mode", "FREE")));
+            stop.setFlatFare(ss.getDouble("flat_fare", 0.0));
+            stop.setFarePerBlock(ss.getDouble("fare_per_block", 0.0));
             ConfigurationSection travelSec = ss.getConfigurationSection("travel_seconds");
             if (travelSec != null) {
                 Map<String, Integer> travel = new HashMap<>();
@@ -151,6 +169,12 @@ public class DataStore {
         saveStops();
         if (plugin.getBlueMapManager() != null) {
             plugin.getBlueMapManager().updateMap();
+        }
+        if (plugin.getStationSignManager() != null) {
+            plugin.getStationSignManager().refreshAllSigns();
+        }
+        if (plugin.getWebMapServer() != null) {
+            plugin.getWebMapServer().invalidateCache();
         }
     }
 
@@ -190,6 +214,19 @@ public class DataStore {
             yaml.set(path + ".admin_info", stop.getAdminInfo());
             yaml.set(path + ".gold_blocks", stop.getGoldBlocks());
             yaml.set(path + ".display_blocks", stop.getDisplayBlocks());
+            if (stop.getOwnerUuid() != null) {
+                yaml.set(path + ".owner_uuid", stop.getOwnerUuid().toString());
+                yaml.set(path + ".owner_name", stop.getOwnerName());
+            }
+            yaml.set(path + ".public_access", stop.isPublicAccess());
+            List<String> allowedList = new ArrayList<>(stop.getAllowedPlayers().size());
+            for (UUID uuid : stop.getAllowedPlayers()) {
+                allowedList.add(uuid.toString());
+            }
+            yaml.set(path + ".allowed_players", allowedList);
+            yaml.set(path + ".fare_mode", stop.getFareMode().name());
+            yaml.set(path + ".flat_fare", stop.getFlatFare());
+            yaml.set(path + ".fare_per_block", stop.getFarePerBlock());
             if (!stop.getLineTravelSeconds().isEmpty()) {
                 for (Map.Entry<String, Integer> e : stop.getLineTravelSeconds().entrySet()) {
                     yaml.set(path + ".travel_seconds." + e.getKey(), e.getValue());

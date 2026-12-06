@@ -1,6 +1,7 @@
 package com.avery.atrain.gui;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
@@ -13,6 +14,7 @@ import org.bukkit.inventory.Inventory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class GuiManager {
@@ -388,6 +390,10 @@ public class GuiManager {
     public void openStationEdit(Player player, String stopId) {
         Stop stop = plugin.getStopManager().getStop(stopId);
         if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
 
         GuiHolder holder = new GuiHolder(GuiHolder.Type.STATION_EDIT);
         holder.set("stop_id", stopId);
@@ -518,9 +524,62 @@ public class GuiManager {
                     .build());
         }
 
+        String ownerDisplay = (stop.getOwnerUuid() != null && !stop.getOwnerName().isBlank())
+                ? stop.getOwnerName()
+                : plugin.getLanguageManager().get(player, "station.owner_system");
+        inv.setItem(GuiSlots.STATION_PUBLIC_TOGGLE,
+                new ItemBuilder(stop.isPublicAccess() ? Material.LIME_DYE : Material.RED_DYE)
+                        .name(msg(player, stop.isPublicAccess()
+                                ? "gui.station_edit.public_on" : "gui.station_edit.public_off"))
+                        .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.public_lore",
+                                safePh(Map.of(
+                                        "owner", ownerDisplay,
+                                        "whitelist", String.valueOf(stop.getAllowedPlayers().size())))))
+                        .build());
+
+        FareMode fareMode = stop.getFareMode();
+        String modeLabel = fareModeLabel(player, fareMode);
+        String amountStr = formatAmount(fareMode == FareMode.PER_BLOCK ? stop.getFarePerBlock() : stop.getFlatFare());
+        inv.setItem(GuiSlots.STATION_FARE_MODE, new ItemBuilder(Material.GOLD_INGOT)
+                .name(msg(player, "gui.station_edit.fare_mode", Map.of("mode", modeLabel)))
+                .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.fare_mode_lore",
+                        Map.of("mode", modeLabel, "fare", formatFareDisplay(player, stop))))
+                .build());
+
+        inv.setItem(GuiSlots.STATION_FARE_AMOUNT, new ItemBuilder(Material.EMERALD)
+                .name(msg(player, "gui.station_edit.fare_amount", Map.of("amount", amountStr)))
+                .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.fare_amount_lore",
+                        Map.of("mode", modeLabel, "amount", amountStr)))
+                .build());
+
         fillBorder(inv);
         addBack(inv, player);
         player.openInventory(inv);
+    }
+
+    private String fareModeLabel(Player player, FareMode mode) {
+        String key = switch (mode != null ? mode : FareMode.FREE) {
+            case FREE -> "station.fare_free";
+            case FLAT -> "station.fare_flat";
+            case PER_BLOCK -> "station.fare_per_block";
+        };
+        return plugin.getLanguageManager().get(player, key);
+    }
+
+    private String formatFareDisplay(Player player, Stop stop) {
+        FareMode mode = stop.getFareMode();
+        return switch (mode != null ? mode : FareMode.FREE) {
+            case FREE -> msg(player, "station.fare_free");
+            case FLAT -> formatAmount(stop.getFlatFare());
+            case PER_BLOCK -> formatAmount(stop.getFarePerBlock()) + "/block";
+        };
+    }
+
+    private static String formatAmount(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) return "0";
+        return amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
     }
 
     private List<String> buildStopListLore(Player player, Stop stop) {
