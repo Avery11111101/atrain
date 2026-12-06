@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 
@@ -379,6 +380,98 @@ public final class RailPathSampler {
             acc += segLen[i];
         }
         return snapToRailHeight(path.get(path.size() - 1).clone());
+    }
+
+    /**
+     * 計算路徑的累計 3D 弧長（無效或少於 2 個點時回傳 0.0）。
+     */
+    public static double totalLength(List<Location> path) {
+        if (path == null || path.size() < 2) return 0.0;
+        double total = 0.0;
+        for (int i = 0; i < path.size() - 1; i++) {
+            Location a = path.get(i);
+            Location b = path.get(i + 1);
+            if (a == null || b == null || !Objects.equals(a.getWorld(), b.getWorld())) {
+                continue;
+            }
+            total += a.distance(b);
+        }
+        return total;
+    }
+
+    /**
+     * 依指定弧長（方塊距離）沿路徑取樣座標：
+     * - distance <= 0：自起點沿起點至第二點的水平反方向外推 |distance| 格並維持起點 Y。
+     * - distance >= totalLength：回傳終點複本。
+     * - 其餘區間依弧長比例線性內插，並於支援世界資訊時執行 {@link #snapToRailHeight(Location)}。
+     */
+    public static Location sampleAtDistance(List<Location> path, double distance) {
+        if (path == null || path.isEmpty()) return null;
+        if (path.size() == 1) {
+            Location only = path.get(0);
+            return only == null ? null : only.clone();
+        }
+
+        if (distance <= 0.0) {
+            Location p0 = path.get(0);
+            if (p0 == null) return null;
+            Location p1 = path.get(1);
+            Location out = p0.clone();
+            if (p1 != null && Objects.equals(p0.getWorld(), p1.getWorld())) {
+                double dx = p1.getX() - p0.getX();
+                double dz = p1.getZ() - p0.getZ();
+                double horizLen = Math.hypot(dx, dz);
+                if (horizLen > 1e-6) {
+                    double ux = dx / horizLen;
+                    double uz = dz / horizLen;
+                    double back = Math.abs(distance);
+                    out.setX(p0.getX() - ux * back);
+                    out.setZ(p0.getZ() - uz * back);
+                    out.setY(p0.getY());
+                    out.setDirection(new Vector(ux, 0.0, uz));
+                }
+            }
+            return out;
+        }
+
+        double[] segLen = new double[path.size() - 1];
+        double total = 0.0;
+        for (int i = 0; i < path.size() - 1; i++) {
+            Location a = path.get(i);
+            Location b = path.get(i + 1);
+            if (a != null && b != null && Objects.equals(a.getWorld(), b.getWorld())) {
+                segLen[i] = a.distance(b);
+            }
+            total += segLen[i];
+        }
+
+        Location last = path.get(path.size() - 1);
+        if (distance >= total || total < 0.001) {
+            return last == null ? null : last.clone();
+        }
+
+        double acc = 0.0;
+        for (int i = 0; i < segLen.length; i++) {
+            if (acc + segLen[i] >= distance) {
+                Location a = path.get(i);
+                Location b = path.get(i + 1);
+                if (a == null || b == null) continue;
+                double local = segLen[i] < 0.001 ? 0.0 : (distance - acc) / segLen[i];
+                Location out = new Location(a.getWorld(),
+                        a.getX() + (b.getX() - a.getX()) * local,
+                        a.getY() + (b.getY() - a.getY()) * local,
+                        a.getZ() + (b.getZ() - a.getZ()) * local);
+                Location snapped = out.getWorld() != null ? snapToRailHeight(out) : out;
+                if (snapped == null) snapped = out;
+                Vector dir = b.toVector().subtract(a.toVector());
+                if (dir.lengthSquared() > 0.0001) {
+                    snapped.setDirection(dir);
+                }
+                return snapped;
+            }
+            acc += segLen[i];
+        }
+        return last == null ? null : last.clone();
     }
 
     public static double easeInOut(double t) {

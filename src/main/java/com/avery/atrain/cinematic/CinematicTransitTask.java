@@ -6,59 +6,163 @@ import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.util.RailPathSampler;
 import com.avery.atrain.util.TextUtil;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * 站點間定時導引：不依賴鐵軌物理，沿取樣路徑平滑移動並精準停靠下一站金磚。
+ * 站點間定時導引：不依賴鐵軌物理，沿取樣路徑平滑移動並精準停靠下一站金磚（支援多節編組同步控制）。
  */
 public final class CinematicTransitTask {
 
     public enum Phase { DWELLING, MOVING }
 
+    private static final class CarEntry {
+        final RideableMinecart cart;
+        Location lastPos;
+        final boolean gravityWasEnabled;
+
+        CarEntry(RideableMinecart cart) {
+            this.cart = cart;
+            this.gravityWasEnabled = cart != null && cart.hasGravity();
+        }
+    }
+
     private final AtrainPlugin plugin;
-    private final RideableMinecart cart;
-    private final Player passenger;
+    private final List<CarEntry> cars = new ArrayList<>();
     private final String lineId;
     private final TravelDirection direction;
     private Stop currentStop;
     private String targetStopId;
     private Phase phase = Phase.DWELLING;
     private List<Location> path = List.of();
+    private double totalLength;
     private int moveTicks;
     private int moveElapsed;
     private String targetStopName = "";
     private int lastCountdownSec = -1;
-    private BukkitTask dwellTask;
-    private boolean gravityWasEnabled = true;
-    private Location lastPos;
+    private int lastDwellCountdownSec = -1;
+    private int lastDwellCarCount = -1;
+    private BukkitTask pendingDepartureTask;
+    private long scheduledDepartureTick;
+    private boolean cancelled = false;
 
     public CinematicTransitTask(AtrainPlugin plugin, RideableMinecart cart, Player passenger,
                                 Stop atStop, Line line, TravelDirection direction) {
         this.plugin = plugin;
-        this.cart = cart;
-        this.passenger = passenger;
         this.lineId = line.getId();
         this.direction = direction != null ? direction : TravelDirection.FORWARD;
         this.currentStop = atStop;
         this.targetStopId = line.getNextStopId(atStop.getId(), this.direction);
+        if (cart != null) {
+            this.cars.add(new CarEntry(cart));
+        }
     }
 
-    public UUID getCartId() { return cart.getUniqueId(); }
-    public Phase getPhase() { return phase; }
+    public UUID getCartId() {
+        RideableMinecart head = getHeadCart();
+        return head != null ? head.getUniqueId() : null;
+    }
+
+    public List<RideableMinecart> getCars() {
+        List<RideableMinecart> out = new ArrayList<>(cars.size());
+        for (CarEntry entry : cars) {
+            if (entry.cart != null) {
+                out.add(entry.cart);
+            }
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    public RideableMinecart getHeadCart() {
+        return cars.isEmpty() ? null : cars.get(0).cart;
+    }
+
+    public int getCarCount() {
+        return cars.size();
+    }
+
+    public boolean containsCart(UUID cartId) {
+        if (cartId == null) return false;
+        for (CarEntry entry : cars) {
+            if (entry.cart != null && cartId.equals(entry.cart.getUniqueId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean hasAnyPassenger() {
+        for (CarEntry entry : cars) {
+            RideableMinecart c = entry.cart;
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            for (Entity e : c.getPassengers()) {
+                if (e instanceof Player p && p.isOnline()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @deprecated 請改用 {@link #hasAnyPassenger()} */
+    @Deprecated
     public boolean isPassengerRiding() {
-        return passenger != null && passenger.isOnline()
-                && cart.isValid() && !cart.isDead()
-                && cart.getPassengers().contains(passenger);
+        return hasAnyPassenger();
+    }
+
+    public Phase getPhase() { return phase; }
+    public Stop getCurrentStop() { return currentStop; }
+    public TravelDirection getDirection() { return direction; }
+    public Line getLine() {
+        return plugin.getLineManager() != null ? plugin.getLineManager().getLine(lineId) : null;
+    }
+    public boolean isCancelled() { return cancelled; }
+
+    public boolean canAttach(int maxCars) {
+        return !cancelled && phase == Phase.DWELLING && cars.size() < maxCars;
+    }
+
+    /** 將新車掛到尾端並凍結；若距離發車剩餘時間不足則延長發車排程 */
+    public boolean attachCar(RideableMinecart cart, Player passenger, int minCoupleDwellTicks) {
+        if (cancelled || cart == null || phase != Phase.DWELLING || containsCart(cart.getUniqueId())) {
+            return false;
+        }
+        CarEntry entry = new CarEntry(cart);
+        cars.add(entry);
+        freezeCart(entry);
+
+        long now = plugin.getServer().getCurrentTick();
+        long remaining = scheduledDepartureTick - now;
+        int minDwell = Math.max(0, minCoupleDwellTicks);
+        if (minDwell > 0 && remaining < minDwell) {
+            scheduledDepartureTick = now + minDwell;
+            scheduleDeparture(minDwell);
+            remaining = minDwell;
+        }
+
+        int displaySec = Math.max(1, (int) Math.ceil(Math.max(1L, remaining) / 20.0));
+        if (passenger != null && currentStop != null) {
+            TextUtil.send(passenger, plugin.getLanguageManager().get(passenger, "cinematic.dwelling", Map.of(
+                    "stop", currentStop.getDisplayName(),
+                    "sec", String.valueOf(displaySec))));
+        }
+        lastDwellCountdownSec = displaySec;
+        lastDwellCarCount = getCarCount();
+        sendDwellActionBar(displaySec);
+        return true;
     }
 
     /** 進站後開始停留倒數 */
@@ -70,32 +174,54 @@ public final class CinematicTransitTask {
     }
 
     public void beginDwell(int dwellTicks) {
+        if (cancelled) return;
         phase = Phase.DWELLING;
-        freeze();
-        int displaySec = Math.max(1, (int) Math.ceil(dwellTicks / 20.0));
+        freezeAll();
+
+        int effectiveDwell = Math.max(0, dwellTicks);
+        long now = plugin.getServer().getCurrentTick();
+        scheduledDepartureTick = now + effectiveDwell;
+        lastDwellCountdownSec = -1;
+        lastDwellCarCount = -1;
+
+        int displaySec = Math.max(1, (int) Math.ceil(effectiveDwell / 20.0));
         if (currentStop != null) {
-            notifyPassenger("cinematic.dwelling", Map.of(
+            notifyAllPassengers("cinematic.dwelling", Map.of(
                     "stop", currentStop.getDisplayName(),
                     "sec", String.valueOf(displaySec)));
+            lastDwellCountdownSec = displaySec;
+            lastDwellCarCount = getCarCount();
+            sendDwellActionBar(displaySec);
         }
-        if (dwellTask != null) dwellTask.cancel();
-        if (dwellTicks <= 0) {
-            plugin.getServer().getScheduler().runTask(plugin, this::beginMove);
+        scheduleDeparture(effectiveDwell);
+    }
+
+    private void scheduleDeparture(int ticks) {
+        if (pendingDepartureTask != null) {
+            pendingDepartureTask.cancel();
+            pendingDepartureTask = null;
+        }
+        if (ticks <= 0) {
+            pendingDepartureTask = plugin.getServer().getScheduler().runTask(plugin, () -> {
+                pendingDepartureTask = null;
+                beginMove();
+            });
             return;
         }
-        dwellTask = plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-            dwellTask = null;
+        pendingDepartureTask = plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+            pendingDepartureTask = null;
             beginMove();
-        }, dwellTicks);
+        }, ticks);
     }
 
     private void beginMove() {
-        if (!isPassengerRiding()) {
+        if (cancelled) return;
+        if (!hasAnyPassenger()) {
             cancel();
             return;
         }
         if (targetStopId == null) {
-            notifyPassenger("ride.terminus", Map.of());
+            notifyAllPassengers("ride.terminus", Map.of());
             cancel();
             return;
         }
@@ -112,10 +238,11 @@ public final class CinematicTransitTask {
                     currentStop.getRailLocation(direction),
                     target.getRailLocation(direction));
         }
+        totalLength = RailPathSampler.totalLength(path);
 
         int defaultSec = plugin.getConfigManager().getDefaultSegmentSeconds();
         int seconds = currentStop.getTravelSecondsToNext(lineId, -1);
-        if (seconds <= 0 && direction == TravelDirection.REVERSE && target != null) {
+        if (seconds <= 0 && direction == TravelDirection.REVERSE) {
             // 回程時若當前站未設定，對稱繼承目標站點（去程起點）的行駛秒數
             seconds = target.getTravelSecondsToNext(lineId, -1);
         }
@@ -126,15 +253,21 @@ public final class CinematicTransitTask {
         moveElapsed = 0;
         targetStopName = target.getDisplayName();
         lastCountdownSec = -1;
+        lastDwellCountdownSec = -1;
+        lastDwellCarCount = -1;
         phase = Phase.MOVING;
 
-        gravityWasEnabled = cart.hasGravity();
-        cart.setGravity(false);
-        // 解除停靠時 maxSpeed=0 的凍結，賦予足夠的最高速度讓伺服器與客戶端正確產生 FOV 與疾馳速度感
-        cart.setMaxSpeed(Math.max(1.0, line.getMaxSpeed() * 2.5));
-        lastPos = cart.getLocation();
+        double maxSpeed = Math.max(1.0, line.getMaxSpeed() * 2.5);
+        for (CarEntry entry : cars) {
+            RideableMinecart c = entry.cart;
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            c.setGravity(false);
+            // 解除停靠時 maxSpeed=0 的凍結，賦予足夠的最高速度讓伺服器與客戶端正確產生 FOV 與疾馳速度感
+            c.setMaxSpeed(maxSpeed);
+            entry.lastPos = c.getLocation();
+        }
 
-        notifyPassenger("cinematic.departing", Map.of(
+        notifyAllPassengers("cinematic.departing", Map.of(
                 "from", currentStop.getDisplayName(),
                 "to", target.getDisplayName(),
                 "sec", String.valueOf(seconds)));
@@ -142,26 +275,47 @@ public final class CinematicTransitTask {
 
     /** 每 tick 推進（由 Manager 呼叫） */
     public void tick() {
-        if (!isPassengerRiding()) {
+        if (cancelled) return;
+        if (!hasAnyPassenger()) {
             cancel();
+            return;
+        }
+        if (phase == Phase.DWELLING) {
+            updateDwellCountdown();
             return;
         }
         if (phase != Phase.MOVING) return;
 
         moveElapsed++;
         double progress = Math.min(1.0, moveElapsed / (double) moveTicks);
-        double t = RailPathSampler.smoothTransit(progress);
-        Location pos = RailPathSampler.sampleAt(path, t);
-        if (pos != null) {
-            if (lastPos != null && lastPos.getWorld().equals(pos.getWorld())) {
-                Vector vel = pos.toVector().subtract(lastPos.toVector());
-                cart.setVelocity(vel);
+        double headDist = totalLength * RailPathSampler.smoothTransit(progress);
+        double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
+        Location headPos = null;
+
+        for (int i = 0; i < cars.size(); i++) {
+            CarEntry entry = cars.get(i);
+            RideableMinecart c = entry.cart;
+            if (c == null || !c.isValid() || c.isDead()) continue;
+
+            double carDist = headDist - i * carSpacing;
+            Location target = RailPathSampler.sampleAtDistance(path, carDist);
+            if (target != null) {
+                if (i == 0) {
+                    headPos = target;
+                }
+                if (entry.lastPos != null && entry.lastPos.getWorld() != null
+                        && entry.lastPos.getWorld().equals(target.getWorld())) {
+                    Vector vel = target.toVector().subtract(entry.lastPos.toVector());
+                    c.setVelocity(vel);
+                }
+                c.teleport(target);
+                entry.lastPos = target;
             }
-            cart.teleport(pos);
-            lastPos = pos;
         }
 
-        playMovingSound(pos != null ? pos : cart.getLocation(), progress);
+        RideableMinecart head = getHeadCart();
+        Location soundLoc = headPos != null ? headPos : (head != null ? head.getLocation() : null);
+        playMovingSound(soundLoc, progress);
         updateArrivalCountdown();
 
         if (moveElapsed >= moveTicks) {
@@ -178,29 +332,60 @@ public final class CinematicTransitTask {
     }
 
     private void stopMovingSound() {
-        if (passenger != null && passenger.isOnline()) {
-            passenger.stopSound(Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL);
+        for (Player p : getOnlinePassengers()) {
+            p.stopSound(Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL);
+        }
+    }
+
+    private void updateDwellCountdown() {
+        if (!plugin.getConfigManager().isCinematicCountdownEnabled()) return;
+        if (currentStop == null) return;
+        long remainingTicks = Math.max(0L, scheduledDepartureTick - plugin.getServer().getCurrentTick());
+        int remainingSec = Math.max(1, (int) Math.ceil(remainingTicks / 20.0));
+        int carCount = getCarCount();
+        if (remainingSec == lastDwellCountdownSec && carCount == lastDwellCarCount) return;
+        lastDwellCountdownSec = remainingSec;
+        lastDwellCarCount = carCount;
+        sendDwellActionBar(remainingSec);
+    }
+
+    private void sendDwellActionBar(int remainingSec) {
+        if (!plugin.getConfigManager().isCinematicCountdownEnabled()) return;
+        if (currentStop == null) return;
+        String suffix = getCarCount() > 1 ? " §8(§b" + getCarCount() + "節§8)" : "";
+        String stopName = TextUtil.escapePlain(currentStop.getDisplayName());
+        for (Player p : getOnlinePassengers()) {
+            String msg = plugin.getLanguageManager().get(p, "cinematic.dwelling", Map.of(
+                    "stop", stopName,
+                    "sec", String.valueOf(remainingSec)));
+            p.sendActionBar(TextUtil.component(msg + suffix));
         }
     }
 
     private void updateArrivalCountdown() {
         if (!plugin.getConfigManager().isCinematicCountdownEnabled()) return;
-        if (passenger == null || !passenger.isOnline()) return;
         int remainingTicks = Math.max(0, moveTicks - moveElapsed);
         int remainingSec = Math.max(1, (int) Math.ceil(remainingTicks / 20.0));
         if (remainingSec == lastCountdownSec && (moveElapsed - 1) % 20 != 0) return;
         lastCountdownSec = remainingSec;
-        String msg = plugin.getLanguageManager().get(passenger, "cinematic.countdown", Map.of(
-                "stop", TextUtil.escapePlain(targetStopName),
-                "sec", String.valueOf(remainingSec)));
-        passenger.sendActionBar(TextUtil.component(msg));
+        String stopName = TextUtil.escapePlain(targetStopName);
+        for (Player p : getOnlinePassengers()) {
+            String msg = plugin.getLanguageManager().get(p, "cinematic.countdown", Map.of(
+                    "stop", stopName,
+                    "sec", String.valueOf(remainingSec)));
+            p.sendActionBar(TextUtil.component(msg));
+        }
     }
 
     private void clearCountdown() {
-        if (lastCountdownSec >= 0 && passenger != null && passenger.isOnline()) {
-            passenger.sendActionBar(net.kyori.adventure.text.Component.empty());
+        if (lastCountdownSec >= 0 || lastDwellCountdownSec >= 0) {
+            for (Player p : getOnlinePassengers()) {
+                p.sendActionBar(Component.empty());
+            }
         }
         lastCountdownSec = -1;
+        lastDwellCountdownSec = -1;
+        lastDwellCarCount = -1;
     }
 
     private void arrive() {
@@ -212,44 +397,89 @@ public final class CinematicTransitTask {
             return;
         }
         Location end = target.getRailLocation(direction);
-        if (end != null) {
-            cart.teleport(end);
+        double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
+        for (int i = 0; i < cars.size(); i++) {
+            CarEntry entry = cars.get(i);
+            RideableMinecart c = entry.cart;
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            Location stopLoc = (i == 0)
+                    ? (end != null ? end : RailPathSampler.sampleAtDistance(path, totalLength))
+                    : RailPathSampler.sampleAtDistance(path, totalLength - i * carSpacing);
+            if (stopLoc == null) stopLoc = end;
+            if (stopLoc != null) {
+                c.teleport(stopLoc);
+            }
         }
-        freeze();
+        freezeAll();
         currentStop = target;
-        notifyPassenger("cinematic.arrived", Map.of("stop", target.getDisplayName()));
-        if (passenger != null) {
-            plugin.getActiveNavigationManager().onPlayerArriveAtStop(passenger, target);
+        notifyAllPassengers("cinematic.arrived", Map.of("stop", target.getDisplayName()));
+
+        if (plugin.getActiveNavigationManager() != null) {
+            for (Player p : getOnlinePassengers()) {
+                plugin.getActiveNavigationManager().onPlayerArriveAtStop(p, target);
+            }
         }
 
         Line line = plugin.getLineManager().getLine(lineId);
-        String next = line != null ? line.getNextStopId(target.getId(), direction) : null;
-        targetStopId = next;
-        beginDwell();
+        targetStopId = line != null ? line.getNextStopId(target.getId(), direction) : null;
+        if (hasAnyPassenger()) {
+            beginDwell();
+        } else {
+            cancel();
+        }
     }
 
-    private void freeze() {
-        cart.setVelocity(new Vector(0, 0, 0));
-        cart.setMaxSpeed(0);
-        lastPos = null;
+    private void freezeAll() {
+        for (CarEntry entry : cars) {
+            freezeCart(entry);
+        }
+    }
+
+    private void freezeCart(CarEntry entry) {
+        RideableMinecart c = entry.cart;
+        entry.lastPos = null;
+        if (c == null || !c.isValid() || c.isDead()) return;
+        c.setGravity(false);
+        c.setVelocity(new Vector(0, 0, 0));
+        c.setMaxSpeed(0);
     }
 
     public void cancel() {
+        if (cancelled) return;
+        cancelled = true;
         stopMovingSound();
         clearCountdown();
-        if (dwellTask != null) {
-            dwellTask.cancel();
-            dwellTask = null;
+        if (pendingDepartureTask != null) {
+            pendingDepartureTask.cancel();
+            pendingDepartureTask = null;
         }
-        lastPos = null;
-        if (cart.isValid() && !cart.isDead()) {
-            cart.setGravity(gravityWasEnabled);
-            cart.setMaxSpeed(0.4);
+        for (CarEntry entry : cars) {
+            entry.lastPos = null;
+            RideableMinecart c = entry.cart;
+            if (c != null && c.isValid() && !c.isDead()) {
+                c.setGravity(entry.gravityWasEnabled);
+                c.setMaxSpeed(0.4);
+            }
         }
     }
 
-    private void notifyPassenger(String key, Map<String, String> ph) {
-        if (passenger == null) return;
-        TextUtil.send(passenger, plugin.getLanguageManager().get(passenger, key, ph));
+    private List<Player> getOnlinePassengers() {
+        List<Player> out = new ArrayList<>();
+        for (CarEntry entry : cars) {
+            RideableMinecart c = entry.cart;
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            for (Entity e : c.getPassengers()) {
+                if (e instanceof Player p && p.isOnline()) {
+                    out.add(p);
+                }
+            }
+        }
+        return out;
+    }
+
+    private void notifyAllPassengers(String key, Map<String, String> ph) {
+        for (Player p : getOnlinePassengers()) {
+            TextUtil.send(p, plugin.getLanguageManager().get(p, key, ph));
+        }
     }
 }

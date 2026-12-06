@@ -11,10 +11,14 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 - **管理員備註** 僅管理員可見
 - 所有文字在站點 GUI 自行輸入，不依路線
 
-### 連結列車控速（預設開啟）
+### 連結列車控速與同站多玩家編組（預設開啟）
 - 直線路段以 `settings.cart_speed` 全速巡航；**接近轉彎、上下坡、非直線**時自動降到 `settings.curve_speed`
-- 把多台礦車放在相鄰軌道 → **自動連結成一列**（建議 4 節）
-- 搭配自動停車時，整列一起停靠、停留時間到**整列自動往前發車**，車上乘客會看到停靠倒數提示
+- **同站多玩家列車編組連掛**：
+  - 同站同向倒數期間，新玩家生車或進站時會自動掛載至待發車編組尾端（沿來車方向依序退後 `train-consist.car-spacing` 格，預設 `1.4` 格），確保礦車與玩家不重疊
+  - 若剩餘發車倒數不足 `train-consist.min-couple-dwell-ticks`（預設 `40` ticks = 2 秒），自動補滿至少 2 秒緩衝時間
+  - 單一編組預設最多 `4` 節（`train-consist.max-cars`），超過上限時自動轉由下一班車發車
+- **雙模式一體控制**：平滑導引模式與一般物理模式皆支援整列同步加減速、轉彎、停靠與發車，車上乘客會同步看到停靠倒數提示
+- **整列無人回收**：編組內部分玩家下車時，空車廂會保留並隨編組同步運行；直到整列所有車廂皆無玩家時，才統一取消任務並回收全部空車
 - 想回歸純原版物理可設 `settings.train_control: false`
 
 ### 自動停車（可選，預設關閉）
@@ -99,6 +103,10 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 | `settings.train_couple_distance` | 自動連結偵測距離 | `1.6` |
 | `settings.auto_stop` | 自動停車開關 | `false` |
 | `settings.default_dwell_time` | 新站停留（tick，auto_stop 開啟時） | `80`（4 秒） |
+| `train-consist.enabled` | 同站多玩家列車編組連掛開關 | `true` |
+| `train-consist.max-cars` | 單一編組最大車廂節數（超過轉下一班） | `4` |
+| `train-consist.car-spacing` | 相鄰車廂沿軌跡間距（格） | `1.4` |
+| `train-consist.min-couple-dwell-ticks` | 連掛後最小發車緩衝倒數（tick） | `40`（2 秒） |
 | `hang_rail.enabled` | 懸浮軌道 | `false` |
 | `web-map.enabled` | 內建線上 SVG 路線圖伺服器開關 | `true` |
 | `web-map.host` | 網頁伺服器監聽位址 | `"0.0.0.0"` |

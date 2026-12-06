@@ -2,9 +2,12 @@ package com.avery.atrain.listener;
 
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.model.Stop;
+import com.avery.atrain.util.RailUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Minecart;
+import org.bukkit.entity.Player;
 import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -16,15 +19,22 @@ import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
-/** 礦車經過金磚站點時自動停車，與路線系統無關 */
+/** 礦車經過金磚站點時自動停車，與路線系統無關；支援同站多車集結連掛 */
 public class StationAutoStopListener implements Listener {
 
     private final AtrainPlugin plugin;
-    private final Map<UUID, DwellState> dwelling = new ConcurrentHashMap<>();
+    /** 依站點 ID 記錄目前停靠倒數中的待發車群組 */
+    private final Map<String, List<StationDwellGroup>> activeGroupsByStop = new ConcurrentHashMap<>();
+    /** 反查車廂目前所屬的停靠群組 */
+    private final Map<UUID, StationDwellGroup> cartToGroup = new ConcurrentHashMap<>();
     /** 發車後須先離開該站才會再次觸發 */
     private final Map<UUID, String> mustLeaveStop = new ConcurrentHashMap<>();
     /** 本次進站是否已觸發（含生點在站內的情況） */
@@ -55,7 +65,7 @@ public class StationAutoStopListener implements Listener {
     public void onDestroy(VehicleDestroyEvent event) {
         if (!(event.getVehicle() instanceof RideableMinecart)) return;
         UUID cartId = event.getVehicle().getUniqueId();
-        cancelDwell(cartId, false);
+        releaseCartFromGroup(cartId, false);
         mustLeaveStop.remove(cartId);
         visitStop.remove(cartId);
     }
@@ -72,10 +82,10 @@ public class StationAutoStopListener implements Listener {
         Location to = cart.getLocation();
         UUID cartId = cart.getUniqueId();
 
-        DwellState state = dwelling.get(cartId);
-        if (state != null && state.active) {
-            if (state.stop != null && !state.stop.containsRail(to)) {
-                releaseDwell(cartId, true);
+        StationDwellGroup group = cartToGroup.get(cartId);
+        if (group != null && group.active) {
+            if (group.stop != null && !group.stop.containsRail(to)) {
+                releaseCartFromGroup(cartId, true);
             } else {
                 cart.setVelocity(new Vector(0, 0, 0));
                 cart.setMaxSpeed(0);
@@ -104,66 +114,217 @@ public class StationAutoStopListener implements Listener {
         beginDwell(cart, on);
     }
 
+    /** 取得指定礦車所屬站內連掛群組中的所有有效礦車 */
+    public List<RideableMinecart> getGroupCarts(UUID cartId) {
+        if (cartId == null) return List.of();
+        StationDwellGroup group = cartToGroup.get(cartId);
+        if (group != null && group.active) {
+            List<RideableMinecart> out = new ArrayList<>(group.cartIds.size());
+            for (UUID id : new ArrayList<>(group.cartIds)) {
+                Minecart m = findCart(id);
+                if (m instanceof RideableMinecart r && r.isValid() && !r.isDead()) {
+                    out.add(r);
+                }
+            }
+            if (!out.isEmpty()) {
+                return Collections.unmodifiableList(out);
+            }
+        }
+        Minecart single = findCart(cartId);
+        if (single instanceof RideableMinecart r && r.isValid() && !r.isDead()) {
+            return List.of(r);
+        }
+        return List.of();
+    }
+
+    /** 檢查指定礦車所屬站內連掛群組內是否仍有任一玩家乘客 */
+    public boolean isGroupOccupied(UUID cartId) {
+        for (RideableMinecart c : getGroupCarts(cartId)) {
+            if (!c.isValid() || c.isDead()) continue;
+            for (Entity e : c.getPassengers()) {
+                if (e instanceof Player) return true;
+            }
+        }
+        return false;
+    }
+
     private void beginDwell(Minecart cart, Stop stop) {
+        if (cart == null || !cart.isValid() || cart.isDead() || stop == null) return;
         UUID cartId = cart.getUniqueId();
-        cancelDwell(cartId, false);
+        releaseCartFromGroup(cartId, false);
 
         float savedSpeed = (float) cart.getMaxSpeed();
         if (savedSpeed < 0.01f) {
             savedSpeed = (float) plugin.getConfigManager().getCartSpeed();
         }
 
-        int dwell = stop.getDwellTimeTicks();
+        boolean consistEnabled = plugin.getConfigManager().isTrainConsistEnabled();
+        int maxCars = consistEnabled ? plugin.getConfigManager().getTrainConsistMaxCars() : 1;
         long now = plugin.getServer().getCurrentTick();
+
+        StationDwellGroup existing = findJoinableGroup(stop.getId(), maxCars, now);
+        if (existing != null) {
+            if (!existing.cartIds.contains(cartId)) {
+                existing.cartIds.add(cartId);
+            }
+            existing.savedMaxSpeeds.put(cartId, savedSpeed);
+            cartToGroup.put(cartId, existing);
+
+            if (existing.departDir.lengthSquared() < 0.0001) {
+                Vector resolved = resolveApproachVector(cart);
+                if (resolved.lengthSquared() >= 0.0001) {
+                    existing.departDir.copy(resolved);
+                }
+            }
+
+            cart.setVelocity(new Vector(0, 0, 0));
+            cart.setMaxSpeed(0);
+
+            int minCoupleDwell = plugin.getConfigManager().getTrainConsistMinCoupleDwellTicks();
+            long remaining = existing.departureTick - now;
+            if (consistEnabled && minCoupleDwell > 0 && remaining < minCoupleDwell) {
+                existing.departureTick = now + minCoupleDwell;
+                stationLastDepartureTick.merge(stop.getId(), existing.departureTick, Math::max);
+                if (existing.releaseTask != null) {
+                    existing.releaseTask.cancel();
+                }
+                existing.releaseTask = Bukkit.getScheduler().runTaskLater(plugin,
+                        () -> releaseGroup(existing, true), minCoupleDwell);
+            }
+            return;
+        }
+
+        int dwell = stop.getDwellTimeTicks();
         long minDep = now + dwell;
         long lastDep = stationLastDepartureTick.getOrDefault(stop.getId(), 0L);
         long actualDep = Math.max(minDep, lastDep + 20L);
         stationLastDepartureTick.put(stop.getId(), actualDep);
         long dwellTicks = Math.max(1L, actualDep - now);
 
+        Vector approach = resolveApproachVector(cart);
+        StationDwellGroup group = new StationDwellGroup(stop.getId(), stop, approach, actualDep);
+        group.cartIds.add(cartId);
+        group.savedMaxSpeeds.put(cartId, savedSpeed);
+        group.active = true;
+
+        cartToGroup.put(cartId, group);
+        activeGroupsByStop.computeIfAbsent(stop.getId(), k -> new CopyOnWriteArrayList<>()).add(group);
+
+        cart.setVelocity(new Vector(0, 0, 0));
+        cart.setMaxSpeed(0);
+
+        group.releaseTask = Bukkit.getScheduler().runTaskLater(plugin,
+                () -> releaseGroup(group, true), dwellTicks);
+    }
+
+    private Vector resolveApproachVector(Minecart cart) {
         Vector approach = cart.getVelocity().clone();
         if (approach.lengthSquared() < 0.0001) {
-            var dirs = com.avery.atrain.util.RailUtil.getRailDirections(cart.getLocation());
+            List<Vector> dirs = RailUtil.getRailDirections(cart.getLocation());
             if (!dirs.isEmpty()) approach = dirs.get(0).clone();
         } else {
             approach.normalize();
         }
-
-        DwellState state = new DwellState(stop.getId(), savedSpeed, stop, approach);
-        dwelling.put(cartId, state);
-
-        cart.setVelocity(new Vector(0, 0, 0));
-        cart.setMaxSpeed(0);
-        state.active = true;
-
-        state.releaseTask = Bukkit.getScheduler().runTaskLater(plugin,
-                () -> releaseDwell(cartId, true), dwellTicks);
+        return approach;
     }
 
-    private void releaseDwell(UUID cartId, boolean restoreSpeed) {
-        DwellState state = dwelling.remove(cartId);
-        if (state == null) return;
-        if (state.releaseTask != null) {
-            state.releaseTask.cancel();
-            state.releaseTask = null;
+    private StationDwellGroup findJoinableGroup(String stopId, int maxCars, long now) {
+        List<StationDwellGroup> groups = activeGroupsByStop.get(stopId);
+        if (groups == null || groups.isEmpty()) return null;
+
+        for (StationDwellGroup group : groups) {
+            if (!group.active) continue;
+            pruneInvalidCarts(group);
+            if (group.cartIds.isEmpty()) {
+                releaseGroup(group, false);
+                continue;
+            }
+            if (group.departureTick > now && group.cartIds.size() < maxCars) {
+                return group;
+            }
         }
-        state.active = false;
+        return null;
+    }
 
-        if (!restoreSpeed) return;
+    private void pruneInvalidCarts(StationDwellGroup group) {
+        var it = group.cartIds.iterator();
+        while (it.hasNext()) {
+            UUID id = it.next();
+            Minecart m = findCart(id);
+            if (m == null || !m.isValid() || m.isDead()) {
+                it.remove();
+                group.savedMaxSpeeds.remove(id);
+                cartToGroup.remove(id, group);
+            }
+        }
+    }
 
+    private void releaseGroup(StationDwellGroup group, boolean restoreSpeed) {
+        if (group == null || !group.active) return;
+        group.active = false;
+        if (group.releaseTask != null) {
+            group.releaseTask.cancel();
+            group.releaseTask = null;
+        }
+        removeGroupFromStopIndex(group);
+
+        List<UUID> snapshot = new ArrayList<>(group.cartIds);
+        float fallbackSpeed = (float) plugin.getConfigManager().getCartSpeed();
+        for (UUID id : snapshot) {
+            cartToGroup.remove(id, group);
+            if (restoreSpeed) {
+                float savedMax = group.savedMaxSpeeds.getOrDefault(id, fallbackSpeed);
+                pushCartOnDeparture(id, group.stopId, savedMax, group.departDir);
+            }
+        }
+        group.cartIds.clear();
+        group.savedMaxSpeeds.clear();
+    }
+
+    private void releaseCartFromGroup(UUID cartId, boolean restoreSpeed) {
+        StationDwellGroup group = cartToGroup.remove(cartId);
+        if (group == null) return;
+
+        group.cartIds.remove(cartId);
+        Float savedMax = group.savedMaxSpeeds.remove(cartId);
+        if (restoreSpeed) {
+            float speed = savedMax != null ? savedMax : (float) plugin.getConfigManager().getCartSpeed();
+            pushCartOnDeparture(cartId, group.stopId, speed, group.departDir);
+        }
+        if (group.cartIds.isEmpty()) {
+            group.active = false;
+            if (group.releaseTask != null) {
+                group.releaseTask.cancel();
+                group.releaseTask = null;
+            }
+            removeGroupFromStopIndex(group);
+        }
+    }
+
+    private void removeGroupFromStopIndex(StationDwellGroup group) {
+        List<StationDwellGroup> list = activeGroupsByStop.get(group.stopId);
+        if (list != null) {
+            list.remove(group);
+            if (list.isEmpty()) {
+                activeGroupsByStop.remove(group.stopId, list);
+            }
+        }
+    }
+
+    private void pushCartOnDeparture(UUID cartId, String stopId, float savedMaxSpeed, Vector departDir) {
         Minecart cart = findCart(cartId);
         if (cart != null && cart.isValid() && !cart.isDead()) {
-            cart.setMaxSpeed(state.savedMaxSpeed);
-            if (state.departDir != null && state.departDir.lengthSquared() > 0.0001) {
-                double push = Math.max(state.savedMaxSpeed, 0.12);
-                cart.setVelocity(state.departDir.clone().multiply(push));
+            cart.setMaxSpeed(savedMaxSpeed);
+            if (departDir != null && departDir.lengthSquared() > 0.0001) {
+                double push = Math.max(savedMaxSpeed, 0.12);
+                Vector moveDir = RailUtil.pickForwardDirection(cart.getLocation(), departDir);
+                if (moveDir == null || moveDir.lengthSquared() < 0.0001) {
+                    moveDir = departDir;
+                }
+                cart.setVelocity(moveDir.clone().normalize().multiply(push));
             }
-            mustLeaveStop.put(cartId, state.stopId);
+            mustLeaveStop.put(cartId, stopId);
         }
-    }
-
-    private void cancelDwell(UUID cartId, boolean restoreSpeed) {
-        releaseDwell(cartId, restoreSpeed);
     }
 
     private Minecart findCart(UUID cartId) {
@@ -172,27 +333,30 @@ public class StationAutoStopListener implements Listener {
     }
 
     public void clearAll() {
-        for (UUID id : new ArrayList<>(dwelling.keySet())) {
-            releaseDwell(id, true);
+        for (StationDwellGroup group : new ArrayList<>(cartToGroup.values())) {
+            releaseGroup(group, true);
         }
-        dwelling.clear();
+        cartToGroup.clear();
+        activeGroupsByStop.clear();
         mustLeaveStop.clear();
         visitStop.clear();
     }
 
-    private static final class DwellState {
+    private static final class StationDwellGroup {
         final String stopId;
-        final float savedMaxSpeed;
         final Stop stop;
-        boolean active;
-        BukkitTask releaseTask;
+        final List<UUID> cartIds = new ArrayList<>();
+        final Map<UUID, Float> savedMaxSpeeds = new HashMap<>();
         final Vector departDir;
+        long departureTick;
+        BukkitTask releaseTask;
+        boolean active;
 
-        DwellState(String stopId, float savedMaxSpeed, Stop stop, Vector departDir) {
+        StationDwellGroup(String stopId, Stop stop, Vector departDir, long departureTick) {
             this.stopId = stopId;
-            this.savedMaxSpeed = savedMaxSpeed;
             this.stop = stop;
             this.departDir = departDir != null ? departDir.clone() : new Vector();
+            this.departureTick = departureTick;
         }
     }
 }

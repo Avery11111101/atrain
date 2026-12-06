@@ -1,9 +1,11 @@
 package com.avery.atrain.listener;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.cinematic.CinematicTransitManager;
 import com.avery.atrain.manager.CartSpawnManager;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.train.TrainTaskRegistry;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.event.EventHandler;
@@ -14,6 +16,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.permissions.PermissionAttachment;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -95,13 +98,56 @@ public class EmptyCartListener implements Listener {
             return;
         }
 
-        if (plugin.getCinematicTransitManager() != null
-                && plugin.getCinematicTransitManager().isManaged(cart)) {
-            plugin.getCinematicTransitManager().cancelCart(cart.getUniqueId());
+        CinematicTransitManager cinematic = plugin.getCinematicTransitManager();
+        if (cinematic != null && cinematic.isManaged(cart)) {
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (cinematic.isManaged(cart)) {
+                    cinematic.onPassengerExit(cart);
+                } else {
+                    TrainTaskRegistry.cancel(cart);
+                    plugin.getCartSpawnManager().despawnWhenEmpty(cart);
+                }
+            });
+            return;
         }
-        TrainTaskRegistry.cancel(cart);
 
+        UUID cartId = cart.getUniqueId();
+        Bukkit.getScheduler().runTask(plugin, () -> handleNonCinematicExit(cart, cartId));
+    }
+
+    private void handleNonCinematicExit(RideableMinecart cart, UUID cartId) {
+        if (plugin.getConfigManager().isTrainControlEnabled() && plugin.getTrainController() != null) {
+            var tc = plugin.getTrainController();
+            List<RideableMinecart> group = tc.getGroupCarts(cartId);
+            if (group.size() > 1) {
+                if (!tc.isGroupOccupied(cartId)) {
+                    despawnGroup(group);
+                }
+                return;
+            }
+        }
+
+        if (plugin.getStationAutoStopListener() != null) {
+            var autoStop = plugin.getStationAutoStopListener();
+            List<RideableMinecart> group = autoStop.getGroupCarts(cartId);
+            if (group.size() > 1) {
+                if (!autoStop.isGroupOccupied(cartId)) {
+                    despawnGroup(group);
+                }
+                return;
+            }
+        }
+
+        TrainTaskRegistry.cancel(cart);
         plugin.getCartSpawnManager().despawnWhenEmpty(cart);
+    }
+
+    private void despawnGroup(List<RideableMinecart> group) {
+        for (RideableMinecart c : group) {
+            if (c == null) continue;
+            TrainTaskRegistry.cancel(c);
+            plugin.getCartSpawnManager().despawnWhenEmpty(c);
+        }
     }
 
     @EventHandler
