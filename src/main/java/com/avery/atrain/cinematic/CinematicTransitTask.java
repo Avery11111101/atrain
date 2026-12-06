@@ -6,11 +6,13 @@ import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.util.RailPathSampler;
 import com.avery.atrain.util.TextUtil;
+import io.papermc.paper.entity.TeleportFlag;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.scheduler.BukkitTask;
@@ -20,7 +22,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 站點間定時導引：不依賴鐵軌物理，沿取樣路徑平滑移動並精準停靠下一站金磚（支援多節編組同步控制）。
@@ -66,6 +70,7 @@ public final class CinematicTransitTask {
     private BukkitTask pendingDepartureTask;
     private long scheduledDepartureTick;
     private boolean cancelled = false;
+    private final Set<UUID> paidPassengersAtCurrentStop = ConcurrentHashMap.newKeySet();
 
     public CinematicTransitTask(AtrainPlugin plugin, RideableMinecart cart, Player passenger,
                                 Stop atStop, Line line, TravelDirection direction) {
@@ -77,6 +82,19 @@ public final class CinematicTransitTask {
         if (cart != null) {
             this.cars.add(new CarEntry(cart));
         }
+        if (passenger != null) {
+            this.paidPassengersAtCurrentStop.add(passenger.getUniqueId());
+        }
+    }
+
+    public void markPassengerPaidAtCurrentStop(UUID playerId) {
+        if (playerId != null) {
+            paidPassengersAtCurrentStop.add(playerId);
+        }
+    }
+
+    public Set<UUID> getPaidPassengersAtCurrentStop() {
+        return Collections.unmodifiableSet(paidPassengersAtCurrentStop);
     }
 
     public UUID getCartId() {
@@ -158,6 +176,13 @@ public final class CinematicTransitTask {
         }
         if (removed == null) return false;
 
+        if (removed.cart != null && removed.cart.isValid()) {
+            for (Entity e : removed.cart.getPassengers()) {
+                if (e instanceof Player p) {
+                    p.stopSound(Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL);
+                }
+            }
+        }
         restoreCartPhysics(removed);
         if (cars.isEmpty() || !hasAnyPassenger()) {
             cancel();
@@ -173,6 +198,9 @@ public final class CinematicTransitTask {
         CarEntry entry = new CarEntry(cart);
         cars.add(entry);
         freezeCart(entry);
+        if (passenger != null) {
+            paidPassengersAtCurrentStop.add(passenger.getUniqueId());
+        }
 
         long now = plugin.getServer().getCurrentTick();
         long remaining = scheduledDepartureTick - now;
@@ -244,10 +272,10 @@ public final class CinematicTransitTask {
         }, ticks);
     }
 
-    private void beginMove() {
+    void beginMove() {
         if (cancelled) return;
         if (!hasAnyPassenger()) {
-            cancel();
+            cancelAndDespawnCars();
             return;
         }
         if (targetStopId == null) {
@@ -284,6 +312,12 @@ public final class CinematicTransitTask {
             path = List.of(fromLoc, toLoc);
         }
         totalLength = RailPathSampler.totalLength(path);
+
+        verifyContinuingPassengers(target);
+        if (!hasAnyPassenger()) {
+            cancelAndDespawnCars();
+            return;
+        }
 
         int defaultSec = plugin.getConfigManager().getDefaultSegmentSeconds();
         int seconds = currentStop.getTravelSecondsToNext(lineId, -1);
@@ -358,14 +392,26 @@ public final class CinematicTransitTask {
                 Location curPos = c.getLocation();
                 if (curPos.getWorld() == null || !curPos.getWorld().equals(target.getWorld())
                         || curPos.distanceSquared(target) > 0.36) {
-                    c.teleport(target);
+                    Location tpLoc = target.clone();
+                    tpLoc.setYaw(curPos.getYaw());
+                    tpLoc.setPitch(curPos.getPitch());
+                    c.teleport(tpLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
                     c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
                     c.setVelocity(expectedStep);
                 } else {
                     Vector delta = target.toVector().subtract(curPos.toVector());
-                    double speed = delta.length();
-                    c.setMaxSpeed(Math.max(2.0, speed * 1.5 + 0.5));
-                    c.setVelocity(delta);
+                    if (expectedStep.lengthSquared() > 1e-8 && delta.dot(expectedStep) <= 0) {
+                        Location snapLoc = target.clone();
+                        snapLoc.setYaw(curPos.getYaw());
+                        snapLoc.setPitch(curPos.getPitch());
+                        c.teleport(snapLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+                        c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
+                        c.setVelocity(expectedStep);
+                    } else {
+                        double speed = delta.length();
+                        c.setMaxSpeed(Math.max(2.0, speed * 1.5 + 0.5));
+                        c.setVelocity(delta);
+                    }
                 }
                 entry.lastPos = target;
             }
@@ -397,17 +443,18 @@ public final class CinematicTransitTask {
         if ((moveElapsed - 1) % interval != 0) return;
         float volume = plugin.getConfigManager().getCinematicSoundVolume();
         if (volume <= 0f) return;
-        float pitch = (progress < 0.15 || progress > 0.85) ? 0.90f : 1.05f;
+        float pitch = computeMovingSoundPitch(progress);
         List<Player> passengers = getOnlinePassengers();
-        java.util.Set<UUID> passengerIds = new java.util.HashSet<>(passengers.size());
+        Set<UUID> passengerIds = new java.util.HashSet<>(passengers.size());
         for (Player p : passengers) {
             passengerIds.add(p.getUniqueId());
-            p.playSound(p.getLocation(), Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, volume, pitch);
+            p.playSound(p, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, volume, pitch);
         }
         if (at != null && at.getWorld() != null) {
             float nearbyVol = volume * 0.7f;
             for (Player nearby : at.getWorld().getPlayers()) {
                 if (passengerIds.contains(nearby.getUniqueId())) continue;
+                if (nearby.getVehicle() instanceof Minecart) continue;
                 if (nearby.getLocation().distanceSquared(at) <= 256.0) {
                     nearby.playSound(at, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, nearbyVol, pitch);
                 }
@@ -415,7 +462,19 @@ public final class CinematicTransitTask {
         }
     }
 
+    static float computeMovingSoundPitch(double progress) {
+        double clamped = Math.max(0.0, Math.min(1.0, progress));
+        if (clamped < 0.15) {
+            return (float) (0.90 + (clamped / 0.15) * 0.15);
+        }
+        if (clamped > 0.85) {
+            return (float) (1.05 - ((clamped - 0.85) / 0.15) * 0.15);
+        }
+        return 1.05f;
+    }
+
     private void stopMovingSound() {
+        if (!plugin.getConfigManager().isCinematicSoundEnabled()) return;
         for (Player p : getOnlinePassengers()) {
             p.stopSound(Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL);
         }
@@ -472,7 +531,7 @@ public final class CinematicTransitTask {
         lastDwellCarCount = -1;
     }
 
-    private void arrive() {
+    void arrive() {
         stopMovingSound();
         clearCountdown();
         Stop target = plugin.getStopManager().getStop(targetStopId);
@@ -491,11 +550,16 @@ public final class CinematicTransitTask {
                     : sampleCarLocation(totalLength - i * carSpacing);
             if (stopLoc == null) stopLoc = end;
             if (stopLoc != null) {
-                c.teleport(stopLoc);
+                Location cur = c.getLocation();
+                Location tpLoc = stopLoc.clone();
+                tpLoc.setYaw(cur.getYaw());
+                tpLoc.setPitch(cur.getPitch());
+                c.teleport(tpLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
             }
         }
         freezeAll();
         currentStop = target;
+        paidPassengersAtCurrentStop.clear();
         notifyAllPassengers("cinematic.arrived", Map.of("stop", target.getDisplayName()));
 
         if (plugin.getActiveNavigationManager() != null) {
@@ -509,7 +573,40 @@ public final class CinematicTransitTask {
         if (hasAnyPassenger()) {
             beginDwell();
         } else {
+            cancelAndDespawnCars();
+        }
+    }
+
+    private void verifyContinuingPassengers(Stop nextStop) {
+        var spawnManager = plugin.getCartSpawnManager();
+        if (spawnManager == null || currentStop == null) return;
+        for (CarEntry entry : cars) {
+            RideableMinecart c = entry.cart;
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            for (Entity e : new ArrayList<>(c.getPassengers())) {
+                if (!(e instanceof Player p) || !p.isOnline()) continue;
+                if (paidPassengersAtCurrentStop.contains(p.getUniqueId())) continue;
+                if (spawnManager.verifyAndChargeContinuingRide(p, currentStop, nextStop)) {
+                    paidPassengersAtCurrentStop.add(p.getUniqueId());
+                } else {
+                    c.removePassenger(p);
+                }
+            }
+        }
+    }
+
+    private void cancelAndDespawnCars() {
+        List<RideableMinecart> snapshot = getCars();
+        if (plugin.getCinematicTransitManager() != null) {
+            plugin.getCinematicTransitManager().cancelTask(this);
+        } else {
             cancel();
+        }
+        var spawnManager = plugin.getCartSpawnManager();
+        if (spawnManager != null) {
+            for (RideableMinecart c : snapshot) {
+                spawnManager.despawnWhenEmpty(c);
+            }
         }
     }
 

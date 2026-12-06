@@ -123,10 +123,14 @@ public class EmptyCartListener implements Listener {
         if (isRecordingCart) {
             return;
         }
+        spawnManager.clearPendingConsist(rideable.getUniqueId());
         if (plugin.getConfigManager().isCinematicTransitEnabled()
                 && plugin.getCinematicTransitManager() != null
                 && plugin.getCinematicTransitManager().onBoard(rideable, player)) {
             return;
+        }
+        if (plugin.getStationAutoStopListener() != null) {
+            plugin.getStationAutoStopListener().markPassengerPaid(rideable.getUniqueId(), player.getUniqueId());
         }
         if (plugin.getConfigManager().isTrainControlEnabled()
                 && plugin.getTrainController() != null) {
@@ -157,6 +161,7 @@ public class EmptyCartListener implements Listener {
 
         CinematicTransitManager cinematic = plugin.getCinematicTransitManager();
         if (cinematic != null && cinematic.isManaged(cart)) {
+            player.stopSound(org.bukkit.Sound.ENTITY_MINECART_RIDING, org.bukkit.SoundCategory.NEUTRAL);
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (cinematic.isManaged(cart)) {
                     cinematic.onPassengerExit(cart);

@@ -85,9 +85,18 @@ public final class CinematicTransitManager {
     /** 玩家上車：若在已註冊站點且有所屬路線，啟動或連掛至導引編組；否則回傳 false */
     public boolean onBoard(RideableMinecart cart, Player player) {
         if (cart == null || player == null) return false;
+        CartSpawnManager spawnManager = plugin.getCartSpawnManager();
+        if (spawnManager != null) {
+            spawnManager.clearPendingConsist(cart.getUniqueId());
+        }
         CinematicTransitTask existingTask = cartToTask.get(cart.getUniqueId());
         if (existingTask != null) {
-            if (!existingTask.isCancelled()) return true;
+            if (!existingTask.isCancelled()) {
+                if (existingTask.getPhase() == CinematicTransitTask.Phase.DWELLING) {
+                    existingTask.markPassengerPaidAtCurrentStop(player.getUniqueId());
+                }
+                return true;
+            }
             cartToTask.remove(cart.getUniqueId(), existingTask);
         }
         if (plugin.getRouteRecordingManager() != null
@@ -95,7 +104,6 @@ public final class CinematicTransitManager {
             return false;
         }
 
-        CartSpawnManager spawnManager = plugin.getCartSpawnManager();
         CartSpawnManager.SpawnAttachHint hint = spawnManager != null
                 ? spawnManager.peekAttachHint(cart.getUniqueId())
                 : null;

@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -58,7 +59,7 @@ public class StationAutoStopListener implements Listener {
         UUID cartId = cart.getUniqueId();
         if (mustLeaveStop.containsKey(cartId) || visitStop.containsKey(cartId)) return;
         visitStop.put(cartId, on.getId());
-        Bukkit.getScheduler().runTask(plugin, () -> beginDwell(cart, on));
+        Bukkit.getScheduler().runTask(plugin, () -> beginDwell(cart, on, true));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -113,7 +114,7 @@ public class StationAutoStopListener implements Listener {
         }
 
         visitStop.put(cartId, on.getId());
-        beginDwell(cart, on);
+        beginDwell(cart, on, false);
     }
 
     /** 取得指定礦車所屬站內連掛群組中的所有有效礦車 */
@@ -160,7 +161,16 @@ public class StationAutoStopListener implements Listener {
         return null;
     }
 
-    private void beginDwell(Minecart cart, Stop stop) {
+    /** 標記在停靠期間通過站點驗票上車的玩家為當站已付費，避免發車重複扣款 */
+    public void markPassengerPaid(UUID cartId, UUID playerId) {
+        if (cartId == null || playerId == null) return;
+        StationDwellGroup group = cartToGroup.get(cartId);
+        if (group != null && group.active) {
+            group.paidPassengers.add(playerId);
+        }
+    }
+
+    private void beginDwell(Minecart cart, Stop stop, boolean fromCreate) {
         if (cart == null || !cart.isValid() || cart.isDead() || stop == null) return;
         UUID cartId = cart.getUniqueId();
         releaseCartFromGroup(cartId, false);
@@ -183,6 +193,9 @@ public class StationAutoStopListener implements Listener {
             }
             existing.savedMaxSpeeds.put(cartId, savedSpeed);
             cartToGroup.put(cartId, existing);
+            if (fromCreate) {
+                addExistingPlayersAsPaid(cart, existing);
+            }
 
             if (existing.departDir.lengthSquared() < 0.0001 && approach.lengthSquared() >= 0.0001) {
                 existing.departDir.copy(approach);
@@ -216,6 +229,9 @@ public class StationAutoStopListener implements Listener {
         group.cartIds.add(cartId);
         group.savedMaxSpeeds.put(cartId, savedSpeed);
         group.active = true;
+        if (fromCreate) {
+            addExistingPlayersAsPaid(cart, group);
+        }
 
         cartToGroup.put(cartId, group);
         activeGroupsByStop.computeIfAbsent(stop.getId(), k -> new CopyOnWriteArrayList<>()).add(group);
@@ -293,16 +309,79 @@ public class StationAutoStopListener implements Listener {
         removeGroupFromStopIndex(group);
 
         List<UUID> snapshot = new ArrayList<>(group.cartIds);
+        boolean shouldDepart = restoreSpeed;
+        if (shouldDepart && group.stop != null) {
+            verifyContinuingPassengers(group, snapshot);
+            if (!hasAnyOnlinePlayer(snapshot)) {
+                shouldDepart = false;
+                var spawnManager = plugin.getCartSpawnManager();
+                if (spawnManager != null) {
+                    for (UUID id : snapshot) {
+                        if (findCart(id) instanceof RideableMinecart rc) {
+                            spawnManager.despawnWhenEmpty(rc);
+                        }
+                    }
+                }
+            }
+        }
         float fallbackSpeed = (float) plugin.getConfigManager().getCartSpeed();
         for (UUID id : snapshot) {
             cartToGroup.remove(id, group);
-            if (restoreSpeed) {
+            if (shouldDepart) {
                 float savedMax = group.savedMaxSpeeds.getOrDefault(id, fallbackSpeed);
                 pushCartOnDeparture(id, group.stopId, savedMax, group.departDir);
             }
         }
         group.cartIds.clear();
         group.savedMaxSpeeds.clear();
+        group.paidPassengers.clear();
+    }
+
+    private void addExistingPlayersAsPaid(Minecart cart, StationDwellGroup group) {
+        if (cart == null || group == null) return;
+        for (Entity e : cart.getPassengers()) {
+            if (e instanceof Player p) {
+                group.paidPassengers.add(p.getUniqueId());
+            }
+        }
+    }
+
+    private void verifyContinuingPassengers(StationDwellGroup group, List<UUID> cartIds) {
+        var spawnManager = plugin.getCartSpawnManager();
+        if (spawnManager == null || group.stop == null) return;
+        Location refLoc = group.stop.getPrimaryRailLocation();
+        for (UUID id : cartIds) {
+            Minecart c = findCart(id);
+            if (c != null && c.isValid() && !c.isDead()) {
+                refLoc = c.getLocation();
+                break;
+            }
+        }
+        Stop nextStop = spawnManager.resolveNextStopForBoarding(group.stop, refLoc);
+        for (UUID id : cartIds) {
+            Minecart cart = findCart(id);
+            if (cart == null || !cart.isValid() || cart.isDead()) continue;
+            for (Entity e : new ArrayList<>(cart.getPassengers())) {
+                if (!(e instanceof Player p) || !p.isOnline()) continue;
+                if (group.paidPassengers.contains(p.getUniqueId())) continue;
+                if (spawnManager.verifyAndChargeContinuingRide(p, group.stop, nextStop)) {
+                    group.paidPassengers.add(p.getUniqueId());
+                } else {
+                    cart.removePassenger(p);
+                }
+            }
+        }
+    }
+
+    private boolean hasAnyOnlinePlayer(List<UUID> cartIds) {
+        for (UUID id : cartIds) {
+            Minecart cart = findCart(id);
+            if (cart == null || !cart.isValid() || cart.isDead()) continue;
+            for (Entity e : cart.getPassengers()) {
+                if (e instanceof Player p && p.isOnline()) return true;
+            }
+        }
+        return false;
     }
 
     private void releaseCartFromGroup(UUID cartId, boolean restoreSpeed) {
@@ -368,7 +447,7 @@ public class StationAutoStopListener implements Listener {
 
     public void clearAll() {
         for (StationDwellGroup group : new ArrayList<>(cartToGroup.values())) {
-            releaseGroup(group, true);
+            releaseGroup(group, false);
         }
         cartToGroup.clear();
         activeGroupsByStop.clear();
@@ -382,6 +461,7 @@ public class StationAutoStopListener implements Listener {
         final boolean returnPlatform;
         final List<UUID> cartIds = new ArrayList<>();
         final Map<UUID, Float> savedMaxSpeeds = new HashMap<>();
+        final Set<UUID> paidPassengers = ConcurrentHashMap.newKeySet();
         final Vector departDir;
         long departureTick;
         BukkitTask releaseTask;

@@ -49,6 +49,8 @@ public class TrainController {
     private final Map<UUID, Vector> departHeading = new HashMap<>();
     /** 上車發車去重：已排程待發的 cartId */
     private final Set<UUID> launching = new HashSet<>();
+    /** 當站已付費乘客名單：cartId -> 已於本站驗票付費的 playerId */
+    private final Map<UUID, Set<UUID>> paidPassengersByCart = new HashMap<>();
     /** 列車群組持久速度狀態（TrainCarts 風格 speedLimit + motionSpeed） */
     private final Map<String, TrainGroupState> groupStates = new HashMap<>();
 
@@ -74,7 +76,14 @@ public class TrainController {
         mustLeave.clear();
         departHeading.clear();
         launching.clear();
+        paidPassengersByCart.clear();
         groupStates.clear();
+    }
+
+    public void markPassengerPaid(UUID cartId, UUID playerId) {
+        if (cartId != null && playerId != null) {
+            paidPassengersByCart.computeIfAbsent(cartId, k -> new HashSet<>()).add(playerId);
+        }
     }
 
     /**
@@ -86,6 +95,9 @@ public class TrainController {
         if (!plugin.getConfigManager().isTrainControlEnabled()) return;
         if (cart == null || !cart.isValid() || cart.isDead()) return;
         if (TrainTaskRegistry.get(cart) != null) return; // 路線導引接管中，不搶控
+        if (player != null) {
+            markPassengerPaid(cart.getUniqueId(), player.getUniqueId());
+        }
 
         List<RideableMinecart> group = groupContaining(cart);
         long maxUntil = Long.MIN_VALUE;
@@ -362,6 +374,7 @@ public class TrainController {
         dwellUntil.keySet().retainAll(alive);
         mustLeave.keySet().retainAll(alive);
         departHeading.keySet().retainAll(alive);
+        paidPassengersByCart.keySet().retainAll(alive);
         groupStates.keySet().removeIf(k -> !groupStillAlive(k, alive));
 
         if (onRail.isEmpty()) return;
@@ -470,8 +483,23 @@ public class TrainController {
             if (tick >= releaseAt) {
                 Vector heading = groupDepartHeading(group);
                 Stop stop = firstStopRail(group);
+                if (stop != null) {
+                    verifyContinuingPassengers(group, stop);
+                    if (!hasAnyOnlinePassenger(group)) {
+                        for (RideableMinecart c : group) {
+                            dwellUntil.remove(c.getUniqueId());
+                            departHeading.remove(c.getUniqueId());
+                            paidPassengersByCart.remove(c.getUniqueId());
+                            if (plugin.getCartSpawnManager() != null) {
+                                plugin.getCartSpawnManager().despawnWhenEmpty(c);
+                            }
+                        }
+                        return;
+                    }
+                }
                 for (RideableMinecart c : group) {
                     dwellUntil.remove(c.getUniqueId());
+                    paidPassengersByCart.remove(c.getUniqueId());
                     if (stop != null) mustLeave.put(c.getUniqueId(), stop.getId());
                 }
                 notifyPassengers(group, "train.departing", null);
@@ -503,6 +531,7 @@ public class TrainController {
                     for (RideableMinecart c : group) {
                         dwellUntil.put(c.getUniqueId(), until);
                         departHeading.put(c.getUniqueId(), heading.clone());
+                        paidPassengersByCart.remove(c.getUniqueId());
                     }
                     freeze(group);
                     notifyPassengers(group, "train.dwelling", String.valueOf(
@@ -519,6 +548,42 @@ public class TrainController {
         if (firstStopRail(group) == null) {
             clearConsistAttachHints(group);
         }
+    }
+
+    private void verifyContinuingPassengers(List<RideableMinecart> group, Stop stop) {
+        var spawnManager = plugin.getCartSpawnManager();
+        if (spawnManager == null || stop == null) return;
+        var refLoc = stop.getPrimaryRailLocation();
+        for (RideableMinecart c : group) {
+            if (c != null && c.isValid() && !c.isDead()) {
+                refLoc = c.getLocation();
+                break;
+            }
+        }
+        Stop nextStop = spawnManager.resolveNextStopForBoarding(stop, refLoc);
+        for (RideableMinecart c : group) {
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            Set<UUID> paid = paidPassengersByCart.getOrDefault(c.getUniqueId(), Set.of());
+            for (Entity e : new ArrayList<>(c.getPassengers())) {
+                if (!(e instanceof Player p) || !p.isOnline()) continue;
+                if (paid.contains(p.getUniqueId())) continue;
+                if (spawnManager.verifyAndChargeContinuingRide(p, stop, nextStop)) {
+                    markPassengerPaid(c.getUniqueId(), p.getUniqueId());
+                } else {
+                    c.removePassenger(p);
+                }
+            }
+        }
+    }
+
+    private boolean hasAnyOnlinePassenger(List<RideableMinecart> group) {
+        for (RideableMinecart c : group) {
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            for (Entity e : c.getPassengers()) {
+                if (e instanceof Player p && p.isOnline()) return true;
+            }
+        }
+        return false;
     }
 
     private void clearConsistAttachHints(List<RideableMinecart> group) {

@@ -45,6 +45,10 @@ public class CartSpawnManager {
 
     private final Set<UUID> pendingMounts = ConcurrentHashMap.newKeySet();
     private final Map<UUID, UUID> preAuthorizedRiderByCart = new ConcurrentHashMap<>();
+    /** 同站同向並發連掛預約：key = stopId + ":" + dir */
+    private final Map<String, List<PendingConsistEntry>> pendingConsistByKey = new ConcurrentHashMap<>();
+
+    private record PendingConsistEntry(RideableMinecart cart, long tick) {}
 
     public CartSpawnManager(AtrainPlugin plugin) {
         this.plugin = plugin;
@@ -112,6 +116,7 @@ public class CartSpawnManager {
                 if (spawned != null) {
                     pendingAttachHints.put(spawned.getUniqueId(),
                             new SpawnAttachHint(stop.getId(), dir, rail.getLocation()));
+                    registerPendingConsist(stop, dir, spawned, now);
                 }
                 lastSpawnTick.put(player.getUniqueId(), now);
                 return true;
@@ -121,7 +126,13 @@ public class CartSpawnManager {
         // 搜尋可用、未被佔用之鐵軌格，防止礦車重疊
         Block spawnRail = findAvailableRailBlock(rail, stop);
 
-        performSpawn(player, spawnRail, stop);
+        RideableMinecart spawned = performSpawn(player, spawnRail, stop);
+        if (cfg.isTrainConsistEnabled() && spawned != null) {
+            TravelDirection dir = resolveSpawnDirection(stop, rail.getLocation());
+            pendingAttachHints.put(spawned.getUniqueId(),
+                    new SpawnAttachHint(stop.getId(), dir, rail.getLocation()));
+            registerPendingConsist(stop, dir, spawned, now);
+        }
         lastSpawnTick.put(player.getUniqueId(), now);
         return true;
     }
@@ -150,7 +161,30 @@ public class CartSpawnManager {
                 && plugin.getCinematicTransitManager().isTerminus(stop, at)) {
             return true;
         }
-        FareResult fareResult = fareService.tryChargeBoarding(player, stop, nextStop);
+        return chargeAndNotify(player, stop, nextStop, fareService);
+    }
+
+    /**
+     * 執行中途停靠站續乘驗票與扣款，複用 {@link com.avery.atrain.economy.FareService#tryChargeBoarding(Player, Stop, Stop)}。
+     */
+    public boolean verifyAndChargeContinuingRide(Player player, Stop origin, Stop nextStop) {
+        if (player == null || origin == null) {
+            return false;
+        }
+        var fareService = plugin.getFareService();
+        if (fareService == null) {
+            return true;
+        }
+        if (!fareService.canBoard(player, origin)) {
+            TextUtil.send(player, "<red>此為私人車站，您沒有搭乘權限。");
+            return false;
+        }
+        return chargeAndNotify(player, origin, nextStop, fareService);
+    }
+
+    private boolean chargeAndNotify(Player player, Stop origin, Stop nextStop,
+                                    com.avery.atrain.economy.FareService fareService) {
+        FareResult fareResult = fareService.tryChargeBoarding(player, origin, nextStop);
         if (!fareResult.allowed()) {
             if (FareResult.REASON_PRIVATE_DENIED.equals(fareResult.reasonCode())) {
                 TextUtil.send(player, "<red>此為私人車站，您沒有搭乘權限。");
@@ -164,12 +198,12 @@ public class CartSpawnManager {
             TextUtil.send(player, "<green>已支付車資 <gold>"
                     + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
             if (plugin.getConfigManager().isEconomyPayStationOwner()
-                    && stop.getOwnerUuid() != null
-                    && !stop.isOwnedBy(player.getUniqueId())) {
-                Player owner = Bukkit.getPlayer(stop.getOwnerUuid());
+                    && origin.getOwnerUuid() != null
+                    && !origin.isOwnedBy(player.getUniqueId())) {
+                Player owner = Bukkit.getPlayer(origin.getOwnerUuid());
                 if (owner != null && owner.isOnline()) {
                     TextUtil.send(owner, "<green>玩家 <white>" + TextUtil.escapePlain(player.getName())
-                            + " <green>搭乘了您的車站 <gold>" + TextUtil.escapePlain(stop.getDisplayName())
+                            + " <green>搭乘了您的車站 <gold>" + TextUtil.escapePlain(origin.getDisplayName())
                             + "<green>，您獲得車資 <gold>" + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
                 }
             }
@@ -187,7 +221,7 @@ public class CartSpawnManager {
         return preAuthorizedRiderByCart.remove(cartId, playerId);
     }
 
-    private Stop resolveNextStopForBoarding(Stop origin, Location at) {
+    public Stop resolveNextStopForBoarding(Stop origin, Location at) {
         StopManager stopMgr = plugin.getStopManager();
         Stop next = stopMgr.resolveNextStop(origin, at);
         if (next != null) {
@@ -229,29 +263,66 @@ public class CartSpawnManager {
         var cfg = plugin.getConfigManager();
         double carSpacing = cfg.getTrainConsistCarSpacing();
         int maxCars = cfg.getTrainConsistMaxCars();
+        long now = plugin.getServer().getCurrentTick();
+        List<RideableMinecart> pendingCarts = getValidPendingConsistCarts(stop, dir, now);
 
         if (cfg.isCinematicTransitEnabled() && plugin.getCinematicTransitManager() != null) {
             CinematicTransitTask task = plugin.getCinematicTransitManager().findAttachableTask(stop, dir);
             if (task != null) {
-                Location pathLoc = findCinematicAttachLocation(task, carSpacing);
+                List<RideableMinecart> extraPending = new ArrayList<>();
+                for (RideableMinecart pc : pendingCarts) {
+                    if (!task.containsCart(pc.getUniqueId())) {
+                        extraPending.add(pc);
+                    }
+                }
+                if (task.getCarCount() + extraPending.size() >= maxCars) {
+                    return null;
+                }
+                Location pathLoc = findCinematicAttachLocation(task, carSpacing, extraPending.size());
                 if (pathLoc != null) {
                     return pathLoc;
                 }
-                return findAttachLocationAlongRail(task.getCars(), clickedRail, player, carSpacing);
+                List<RideableMinecart> combined = new ArrayList<>(task.getCars());
+                combined.addAll(extraPending);
+                return findAttachLocationAlongRail(combined, clickedRail, player, carSpacing);
+            }
+            if (!pendingCarts.isEmpty() && pendingCarts.size() < maxCars) {
+                Location pathLoc = findCinematicPendingAttachLocation(stop, dir, carSpacing, pendingCarts.size());
+                if (pathLoc != null) {
+                    return pathLoc;
+                }
+                return findAttachLocationAlongRail(pendingCarts, clickedRail, player, carSpacing);
             }
         }
 
         if (cfg.isTrainControlEnabled() && plugin.getTrainController() != null) {
             List<RideableMinecart> group = plugin.getTrainController().findDwellingGroupAt(stop, dir, maxCars);
             if (!group.isEmpty()) {
-                return findAttachLocationAlongRail(group, clickedRail, player, carSpacing);
+                List<RideableMinecart> combined = new ArrayList<>(group);
+                for (RideableMinecart pc : pendingCarts) {
+                    if (!containsCartId(combined, pc.getUniqueId())) {
+                        combined.add(pc);
+                    }
+                }
+                if (combined.size() >= maxCars) return null;
+                return findAttachLocationAlongRail(combined, clickedRail, player, carSpacing);
+            }
+            if (!pendingCarts.isEmpty() && pendingCarts.size() < maxCars) {
+                return findAttachLocationAlongRail(pendingCarts, clickedRail, player, carSpacing);
             }
         }
 
         return null;
     }
 
-    private Location findCinematicAttachLocation(CinematicTransitTask task, double carSpacing) {
+    private static boolean containsCartId(List<RideableMinecart> carts, UUID cartId) {
+        for (RideableMinecart c : carts) {
+            if (c != null && cartId.equals(c.getUniqueId())) return true;
+        }
+        return false;
+    }
+
+    private Location findCinematicAttachLocation(CinematicTransitTask task, double carSpacing, int extraPendingCount) {
         Stop current = task.getCurrentStop();
         Line taskLine = task.getLine();
         if (current == null || taskLine == null) return null;
@@ -264,9 +335,78 @@ public class CartSpawnManager {
                 current, nextStop, plugin.getRouteManager(), task.getDirection());
         if (path == null || path.size() < 2) return null;
 
-        Location candidate = RailPathSampler.sampleAtDistance(path, -task.getCarCount() * carSpacing);
+        Location candidate = RailPathSampler.sampleAtDistance(
+                path, -(task.getCarCount() + extraPendingCount) * carSpacing);
         if (!isSafeAttachLocation(candidate)) return null;
         return candidate.clone().add(0, 0.0625, 0);
+    }
+
+    private Location findCinematicPendingAttachLocation(Stop stop, TravelDirection dir,
+                                                        double carSpacing, int pendingCount) {
+        if (stop == null || plugin.getCinematicTransitManager() == null) return null;
+        Line line = plugin.getStopManager().resolveDisplayLine(stop, stop.getRailLocation(dir));
+        if (line == null && !stop.getLineIds().isEmpty()) {
+            line = plugin.getLineManager().getLine(stop.getLineIds().get(0));
+        }
+        if (line == null) return null;
+
+        TravelDirection effectiveDir = dir != null ? dir : TravelDirection.FORWARD;
+        String nextStopId = line.getNextStopId(stop.getId(), effectiveDir);
+        Stop nextStop = nextStopId != null ? plugin.getStopManager().getStop(nextStopId) : null;
+        if (nextStop == null) return null;
+
+        List<Location> path = RailPathSampler.betweenStops(
+                stop, nextStop, plugin.getRouteManager(), effectiveDir);
+        if (path == null || path.size() < 2) return null;
+
+        Location candidate = RailPathSampler.sampleAtDistance(path, -pendingCount * carSpacing);
+        if (!isSafeAttachLocation(candidate)) return null;
+        return candidate.clone().add(0, 0.0625, 0);
+    }
+
+    private String pendingConsistKey(Stop stop, TravelDirection dir) {
+        return stop.getId() + ":" + (dir != null ? dir : TravelDirection.FORWARD);
+    }
+
+    private void registerPendingConsist(Stop stop, TravelDirection dir, RideableMinecart cart, long tick) {
+        if (stop == null || cart == null) return;
+        String key = pendingConsistKey(stop, dir);
+        pendingConsistByKey.compute(key, (k, list) -> {
+            List<PendingConsistEntry> updated = list != null ? new ArrayList<>(list) : new ArrayList<>();
+            updated.removeIf(e -> e.cart == null || !e.cart.isValid() || e.cart.isDead() || (tick - e.tick) > 2L);
+            updated.add(new PendingConsistEntry(cart, tick));
+            return updated;
+        });
+    }
+
+    private List<RideableMinecart> getValidPendingConsistCarts(Stop stop, TravelDirection dir, long now) {
+        if (stop == null) return List.of();
+        String key = pendingConsistKey(stop, dir);
+        List<PendingConsistEntry> list = pendingConsistByKey.get(key);
+        if (list == null || list.isEmpty()) return List.of();
+        List<RideableMinecart> out = new ArrayList<>();
+        List<PendingConsistEntry> kept = new ArrayList<>();
+        for (PendingConsistEntry entry : list) {
+            if (entry.cart != null && entry.cart.isValid() && !entry.cart.isDead() && (now - entry.tick) <= 2L) {
+                kept.add(entry);
+                out.add(entry.cart);
+            }
+        }
+        if (kept.isEmpty()) {
+            pendingConsistByKey.remove(key, list);
+        } else if (kept.size() != list.size()) {
+            pendingConsistByKey.put(key, kept);
+        }
+        return out;
+    }
+
+    public void clearPendingConsist(UUID cartId) {
+        if (cartId == null) return;
+        pendingConsistByKey.entrySet().removeIf(entry -> {
+            List<PendingConsistEntry> list = entry.getValue();
+            list.removeIf(p -> p.cart == null || cartId.equals(p.cart.getUniqueId()));
+            return list.isEmpty();
+        });
     }
 
     /** 從尾車位置沿鐵軌反方向，或從點擊鐵軌往後依序尋找距離尾車 >= carSpacing 的可用鐵軌位置 */
@@ -464,9 +604,9 @@ public class CartSpawnManager {
         return false;
     }
 
-    private void performSpawn(Player player, Block rail, Stop stop) {
+    private RideableMinecart performSpawn(Player player, Block rail, Stop stop) {
         Location spawnLoc = rail.getLocation().add(0.5, RailUtil.cartHeightOnRail(rail) + 0.0625, 0.5);
-        performSpawnAt(player, spawnLoc, stop);
+        return performSpawnAt(player, spawnLoc, stop);
     }
 
     /** 於指定座標生成受管礦車並套用標準生命週期管理 */
@@ -564,6 +704,7 @@ public class CartSpawnManager {
         if (cartId != null) {
             preAuthorizedRiderByCart.remove(cartId);
             pendingAttachHints.remove(cartId);
+            clearPendingConsist(cartId);
         }
         if (cart != null) {
             plugin.activeManagedCarts.remove(cart);
