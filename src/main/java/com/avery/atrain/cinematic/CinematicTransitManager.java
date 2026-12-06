@@ -85,14 +85,19 @@ public final class CinematicTransitManager {
     /** 玩家上車：若在已註冊站點且有所屬路線，啟動或連掛至導引編組；否則回傳 false */
     public boolean onBoard(RideableMinecart cart, Player player) {
         if (cart == null || player == null) return false;
-        if (cartToTask.containsKey(cart.getUniqueId())) return true;
+        CinematicTransitTask existingTask = cartToTask.get(cart.getUniqueId());
+        if (existingTask != null) {
+            if (!existingTask.isCancelled()) return true;
+            cartToTask.remove(cart.getUniqueId(), existingTask);
+        }
         if (plugin.getRouteRecordingManager() != null
                 && plugin.getRouteRecordingManager().isRecordingCart(cart.getUniqueId())) {
             return false;
         }
 
-        CartSpawnManager.SpawnAttachHint hint = plugin.getCartSpawnManager() != null
-                ? plugin.getCartSpawnManager().consumeAttachHint(cart.getUniqueId())
+        CartSpawnManager spawnManager = plugin.getCartSpawnManager();
+        CartSpawnManager.SpawnAttachHint hint = spawnManager != null
+                ? spawnManager.peekAttachHint(cart.getUniqueId())
                 : null;
         Stop stop = plugin.getStopManager().getStopAtRail(cart.getLocation());
         if (stop == null && hint != null) {
@@ -109,6 +114,10 @@ public final class CinematicTransitManager {
         if (line == null) {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "cinematic.no_line"));
             return false;
+        }
+
+        if (spawnManager != null) {
+            spawnManager.consumeAttachHint(cart.getUniqueId());
         }
 
         TravelDirection direction = (hint != null && hint.direction() != null)
@@ -205,9 +214,17 @@ public final class CinematicTransitManager {
 
     public void cancelCart(UUID cartId) {
         if (cartId == null) return;
-        CinematicTransitTask task = cartToTask.get(cartId);
-        if (task != null) {
+        CinematicTransitTask task = cartToTask.remove(cartId);
+        if (task == null) return;
+
+        task.removeCar(cartId);
+        if (task.isCancelled() || task.getCarCount() == 0 || !task.hasAnyPassenger()) {
             cancelTask(task);
+            despawnTaskCars(task);
+        } else if (plugin.getCartSpawnManager() != null
+                && plugin.getServer().getEntity(cartId) instanceof RideableMinecart rc
+                && rc.isValid() && !rc.isDead()) {
+            plugin.getCartSpawnManager().despawnWhenEmpty(rc);
         }
     }
 

@@ -166,6 +166,7 @@ public class TrainController {
         if (groupStop != null) {
             for (RideableMinecart c : group) mustLeave.put(c.getUniqueId(), groupStop.getId());
         }
+        clearConsistAttachHints(group);
 
         double cruise = plugin.getConfigManager().getCartSpeed();
         double curve = plugin.getConfigManager().getCurveSpeed();
@@ -175,6 +176,7 @@ public class TrainController {
         double speed = computeEffectiveTarget(group, state, slow, cruise, curve, heading);
         state.setSpeedLimit(speed);
         state.setMotionSpeed(speed);
+        clearConsistAttachHints(group);
 
         cart.setMaxSpeed(Math.max(speed, 0.1));
         Vector moveDir = RailUtil.pickForwardDirection(cart.getLocation(), dir);
@@ -366,14 +368,11 @@ public class TrainController {
     }
 
     /**
-     * 依中心距離把相鄰礦車連結成一列。若啟用 {@code train-consist.enabled}，
-     * 單一編組最多合併 {@code train-consist.max-cars} 節；關閉時維持原行為。
+     * 依中心距離把相鄰礦車連結成一列：凡滿足 {@code coupled(cur, other)} 的實體相連礦車維持整列合併。
      */
     private List<List<RideableMinecart>> groupCarts(List<RideableMinecart> carts) {
         double dist = plugin.getConfigManager().getTrainCoupleDistance();
         double distSq = dist * dist;
-        boolean consistEnabled = plugin.getConfigManager().isTrainConsistEnabled();
-        int maxCars = consistEnabled ? plugin.getConfigManager().getTrainConsistMaxCars() : Integer.MAX_VALUE;
 
         List<List<RideableMinecart>> groups = new ArrayList<>();
         Set<UUID> used = new HashSet<>();
@@ -388,9 +387,7 @@ public class TrainController {
             while (!queue.isEmpty()) {
                 RideableMinecart cur = queue.poll();
                 group.add(cur);
-                if (group.size() + queue.size() >= maxCars) continue;
                 for (RideableMinecart other : carts) {
-                    if (group.size() + queue.size() >= maxCars) break;
                     if (used.contains(other.getUniqueId())) continue;
                     if (!other.getWorld().equals(cur.getWorld())) continue;
                     if (cur.getLocation().distanceSquared(other.getLocation()) <= distSq
@@ -495,6 +492,18 @@ public class TrainController {
         }
 
         cruise(group, cruise, curve);
+        if (firstStopRail(group) == null) {
+            clearConsistAttachHints(group);
+        }
+    }
+
+    private void clearConsistAttachHints(List<RideableMinecart> group) {
+        if (plugin.getCartSpawnManager() == null || group == null) return;
+        for (RideableMinecart c : group) {
+            if (c != null) {
+                plugin.getCartSpawnManager().consumeAttachHint(c.getUniqueId());
+            }
+        }
     }
 
     private void notifyPassengers(List<RideableMinecart> group, String key, String secValue) {
@@ -523,6 +532,7 @@ public class TrainController {
         double speed = computeEffectiveTarget(group, state, slow, cruise, curve, heading);
         state.setSpeedLimit(speed);
         state.setMotionSpeed(speed);
+        clearConsistAttachHints(group);
 
         for (RideableMinecart c : group) {
             Vector dir = RailUtil.pickForwardDirection(c.getLocation(), heading);

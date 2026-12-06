@@ -1048,8 +1048,10 @@ public class GuiManager {
         Stop nearest = null;
         double minDistance = Double.MAX_VALUE;
         Location pLoc = player.getLocation();
+        boolean isAdmin = player.hasPermission("atrain.admin");
         for (Stop stop : plugin.getStopManager().getAllStops()) {
             if (!stop.getWorld().equals(pLoc.getWorld().getName())) continue;
+            if (!stop.canAccess(player.getUniqueId(), isAdmin)) continue;
             Location sLoc = stop.getPrimaryRailLocation();
             if (sLoc != null) {
                 double dist = pLoc.distance(sLoc);

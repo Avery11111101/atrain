@@ -135,6 +135,33 @@ public final class CinematicTransitTask {
         return !cancelled && phase == Phase.DWELLING && cars.size() < maxCars;
     }
 
+    /** 移除單節已毀或離線的車廂；僅在無剩餘車廂或全列無人時取消整列任務 */
+    public boolean removeCar(UUID cartId) {
+        if (cartId == null) return false;
+        CarEntry removed = null;
+        var it = cars.iterator();
+        while (it.hasNext()) {
+            CarEntry entry = it.next();
+            if (entry.cart != null && cartId.equals(entry.cart.getUniqueId())) {
+                removed = entry;
+                it.remove();
+                break;
+            }
+        }
+        if (removed == null) return false;
+
+        removed.lastPos = null;
+        RideableMinecart c = removed.cart;
+        if (c != null && c.isValid() && !c.isDead()) {
+            c.setGravity(removed.gravityWasEnabled);
+            c.setMaxSpeed(0.4);
+        }
+        if (cars.isEmpty() || !hasAnyPassenger()) {
+            cancel();
+        }
+        return true;
+    }
+
     /** 將新車掛到尾端並凍結；若距離發車剩餘時間不足則延長發車排程 */
     public boolean attachCar(RideableMinecart cart, Player passenger, int minCoupleDwellTicks) {
         if (cancelled || cart == null || phase != Phase.DWELLING || containsCart(cart.getUniqueId())) {

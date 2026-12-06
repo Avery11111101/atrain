@@ -1044,9 +1044,19 @@ public class GuiListener implements Listener {
                 String nearestId = holder.get("nearest_stop_id");
                 if (nearestId != null) {
                     Stop stop = plugin.getStopManager().getStop(nearestId);
+                    if (stop == null) {
+                        TextUtil.send(player, "§c找不到該站點資料。");
+                        player.closeInventory();
+                        return;
+                    }
+                    if (!stop.canAccess(player.getUniqueId(), player.hasPermission("atrain.admin"))) {
+                        TextUtil.send(player, "<red>此為私人車站，您沒有存取權限。");
+                        player.closeInventory();
+                        return;
+                    }
                     String coords = holder.get("nearest_coords");
                     double dist = Double.parseDouble(holder.get("nearest_dist") != null ? holder.get("nearest_dist") : "999");
-                    String stopName = stop != null ? stop.getDisplayName() : nearestId;
+                    String stopName = stop.getDisplayName();
 
                     if (dist <= 15.0) {
                         TextUtil.send(player, "§a✔ 您已抵達【" + stopName + "】附近，已將此站設為搭乘起點站！");

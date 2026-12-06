@@ -96,7 +96,9 @@ public class StationAutoStopListener implements Listener {
         Stop on = plugin.getStopManager().getStopAtRail(to);
         if (on == null) {
             visitStop.remove(cartId);
-            mustLeaveStop.remove(cartId);
+            if (mustLeaveStop.remove(cartId) != null && plugin.getCartSpawnManager() != null) {
+                plugin.getCartSpawnManager().consumeAttachHint(cartId);
+            }
             return;
         }
 
@@ -161,8 +163,10 @@ public class StationAutoStopListener implements Listener {
         boolean consistEnabled = plugin.getConfigManager().isTrainConsistEnabled();
         int maxCars = consistEnabled ? plugin.getConfigManager().getTrainConsistMaxCars() : 1;
         long now = plugin.getServer().getCurrentTick();
+        boolean returnPlatform = stop.isOnReturnPlatformOnly(cart.getLocation());
+        Vector approach = resolveApproachVector(cart);
 
-        StationDwellGroup existing = findJoinableGroup(stop.getId(), maxCars, now);
+        StationDwellGroup existing = findJoinableGroup(stop.getId(), returnPlatform, approach, maxCars, now);
         if (existing != null) {
             if (!existing.cartIds.contains(cartId)) {
                 existing.cartIds.add(cartId);
@@ -170,11 +174,8 @@ public class StationAutoStopListener implements Listener {
             existing.savedMaxSpeeds.put(cartId, savedSpeed);
             cartToGroup.put(cartId, existing);
 
-            if (existing.departDir.lengthSquared() < 0.0001) {
-                Vector resolved = resolveApproachVector(cart);
-                if (resolved.lengthSquared() >= 0.0001) {
-                    existing.departDir.copy(resolved);
-                }
+            if (existing.departDir.lengthSquared() < 0.0001 && approach.lengthSquared() >= 0.0001) {
+                existing.departDir.copy(approach);
             }
 
             cart.setVelocity(new Vector(0, 0, 0));
@@ -201,8 +202,7 @@ public class StationAutoStopListener implements Listener {
         stationLastDepartureTick.put(stop.getId(), actualDep);
         long dwellTicks = Math.max(1L, actualDep - now);
 
-        Vector approach = resolveApproachVector(cart);
-        StationDwellGroup group = new StationDwellGroup(stop.getId(), stop, approach, actualDep);
+        StationDwellGroup group = new StationDwellGroup(stop.getId(), stop, returnPlatform, approach, actualDep);
         group.cartIds.add(cartId);
         group.savedMaxSpeeds.put(cartId, savedSpeed);
         group.active = true;
@@ -219,18 +219,25 @@ public class StationAutoStopListener implements Listener {
 
     private Vector resolveApproachVector(Minecart cart) {
         Vector approach = cart.getVelocity().clone();
+        approach.setY(0);
         if (approach.lengthSquared() < 0.0001) {
-            List<Vector> dirs = RailUtil.getRailDirections(cart.getLocation());
-            if (!dirs.isEmpty()) approach = dirs.get(0).clone();
-        } else {
-            approach.normalize();
+            return new Vector();
         }
-        return approach;
+        return approach.normalize();
     }
 
-    private StationDwellGroup findJoinableGroup(String stopId, int maxCars, long now) {
+    private StationDwellGroup findJoinableGroup(String stopId, boolean returnPlatform,
+                                                Vector approachDir, int maxCars, long now) {
         List<StationDwellGroup> groups = activeGroupsByStop.get(stopId);
         if (groups == null || groups.isEmpty()) return null;
+
+        Vector normApproach = null;
+        if (approachDir != null) {
+            Vector flat = approachDir.clone().setY(0);
+            if (flat.lengthSquared() >= 0.0001) {
+                normApproach = flat.normalize();
+            }
+        }
 
         for (StationDwellGroup group : groups) {
             if (!group.active) continue;
@@ -238,6 +245,13 @@ public class StationAutoStopListener implements Listener {
             if (group.cartIds.isEmpty()) {
                 releaseGroup(group, false);
                 continue;
+            }
+            if (group.returnPlatform != returnPlatform) continue;
+            if (normApproach != null && group.departDir.lengthSquared() >= 0.0001) {
+                Vector gDir = group.departDir.clone().setY(0);
+                if (gDir.lengthSquared() >= 0.0001 && gDir.normalize().dot(normApproach) <= 0.5) {
+                    continue;
+                }
             }
             if (group.departureTick > now && group.cartIds.size() < maxCars) {
                 return group;
@@ -312,14 +326,24 @@ public class StationAutoStopListener implements Listener {
     }
 
     private void pushCartOnDeparture(UUID cartId, String stopId, float savedMaxSpeed, Vector departDir) {
+        if (plugin.getCartSpawnManager() != null) {
+            plugin.getCartSpawnManager().consumeAttachHint(cartId);
+        }
         Minecart cart = findCart(cartId);
         if (cart != null && cart.isValid() && !cart.isDead()) {
             cart.setMaxSpeed(savedMaxSpeed);
-            if (departDir != null && departDir.lengthSquared() > 0.0001) {
+            Vector effectiveDir = departDir;
+            if (effectiveDir == null || effectiveDir.lengthSquared() <= 0.0001) {
+                List<Vector> dirs = RailUtil.getRailDirections(cart.getLocation());
+                if (!dirs.isEmpty()) {
+                    effectiveDir = dirs.get(0);
+                }
+            }
+            if (effectiveDir != null && effectiveDir.lengthSquared() > 0.0001) {
                 double push = Math.max(savedMaxSpeed, 0.12);
-                Vector moveDir = RailUtil.pickForwardDirection(cart.getLocation(), departDir);
+                Vector moveDir = RailUtil.pickForwardDirection(cart.getLocation(), effectiveDir);
                 if (moveDir == null || moveDir.lengthSquared() < 0.0001) {
-                    moveDir = departDir;
+                    moveDir = effectiveDir;
                 }
                 cart.setVelocity(moveDir.clone().normalize().multiply(push));
             }
@@ -345,6 +369,7 @@ public class StationAutoStopListener implements Listener {
     private static final class StationDwellGroup {
         final String stopId;
         final Stop stop;
+        final boolean returnPlatform;
         final List<UUID> cartIds = new ArrayList<>();
         final Map<UUID, Float> savedMaxSpeeds = new HashMap<>();
         final Vector departDir;
@@ -352,9 +377,10 @@ public class StationAutoStopListener implements Listener {
         BukkitTask releaseTask;
         boolean active;
 
-        StationDwellGroup(String stopId, Stop stop, Vector departDir, long departureTick) {
+        StationDwellGroup(String stopId, Stop stop, boolean returnPlatform, Vector departDir, long departureTick) {
             this.stopId = stopId;
             this.stop = stop;
+            this.returnPlatform = returnPlatform;
             this.departDir = departDir != null ? departDir.clone() : new Vector();
             this.departureTick = departureTick;
         }
