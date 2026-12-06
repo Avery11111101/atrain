@@ -88,6 +88,7 @@ public class ConfigManager {
     public boolean isCinematicSoundEnabled() { return config.getBoolean("settings.cinematic_sound", true); }
     public float getCinematicSoundVolume() {
         double v = config.getDouble("settings.cinematic_sound_volume", 0.06);
+        if (!Double.isFinite(v)) return 0.06f;
         return (float) Math.max(0.0, Math.min(1.0, v));
     }
     public int getCinematicSoundIntervalTicks() {

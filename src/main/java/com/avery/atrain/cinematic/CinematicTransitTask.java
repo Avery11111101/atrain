@@ -158,12 +158,7 @@ public final class CinematicTransitTask {
         }
         if (removed == null) return false;
 
-        removed.lastPos = null;
-        RideableMinecart c = removed.cart;
-        if (c != null && c.isValid() && !c.isDead()) {
-            c.setGravity(removed.gravityWasEnabled);
-            c.setMaxSpeed(0.4);
-        }
+        restoreCartPhysics(removed);
         if (cars.isEmpty() || !hasAnyPassenger()) {
             cancel();
         }
@@ -542,6 +537,18 @@ public final class CinematicTransitTask {
         c.setMaxSpeed(0);
     }
 
+    private void restoreCartPhysics(CarEntry entry) {
+        entry.lastPos = null;
+        RideableMinecart c = entry.cart;
+        if (c != null && c.isValid() && !c.isDead()) {
+            c.setGravity(entry.gravityWasEnabled);
+            c.setSlowWhenEmpty(entry.slowWhenEmptyWasEnabled);
+            c.setDerailedVelocityMod(entry.derailedVelocityMod);
+            c.setFlyingVelocityMod(entry.flyingVelocityMod);
+            c.setMaxSpeed(0.4);
+        }
+    }
+
     public void cancel() {
         if (cancelled) return;
         cancelled = true;
@@ -552,15 +559,7 @@ public final class CinematicTransitTask {
             pendingDepartureTask = null;
         }
         for (CarEntry entry : cars) {
-            entry.lastPos = null;
-            RideableMinecart c = entry.cart;
-            if (c != null && c.isValid() && !c.isDead()) {
-                c.setGravity(entry.gravityWasEnabled);
-                c.setSlowWhenEmpty(entry.slowWhenEmptyWasEnabled);
-                c.setDerailedVelocityMod(entry.derailedVelocityMod);
-                c.setFlyingVelocityMod(entry.flyingVelocityMod);
-                c.setMaxSpeed(0.4);
-            }
+            restoreCartPhysics(entry);
         }
     }
 
