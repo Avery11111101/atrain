@@ -86,6 +86,13 @@ public class ConfigManager {
     public boolean isCinematicTransitEnabled() { return config.getBoolean("settings.cinematic_transit", true); }
     public int getDefaultSegmentSeconds() { return Math.max(5, config.getInt("settings.default_segment_seconds", 30)); }
     public boolean isCinematicSoundEnabled() { return config.getBoolean("settings.cinematic_sound", true); }
+    public float getCinematicSoundVolume() {
+        double v = config.getDouble("settings.cinematic_sound_volume", 0.06);
+        return (float) Math.max(0.0, Math.min(1.0, v));
+    }
+    public int getCinematicSoundIntervalTicks() {
+        return Math.max(10, config.getInt("settings.cinematic_sound_interval_ticks", 30));
+    }
     public boolean isCinematicCountdownEnabled() { return config.getBoolean("settings.cinematic_countdown", true); }
     public void setCinematicCountdownEnabled(boolean enabled) {
         config.set("settings.cinematic_countdown", enabled);

@@ -849,3 +849,15 @@ gui.station_edit.fare_amount_lore:
   - "§7搭乘扣款將自動匯入站主帳戶（需 Vault）"
   - ""
   - "§e點擊於聊天室輸入金額"
+
+line.fare_usage: "<red>用法：/train line fare <路線ID> <free|flat|per_block> [金額]"
+line.fare_updated: "<green>已將路線 <gold>{line} <green>的所有站點（共 <white>{count} <green>站）設為 <aqua>{mode} <gold>{amount}<green>。"
+line.fare_prompt: "<yellow>請於聊天室輸入路線 <gold>{line} <yellow>的 <aqua>{mode} <yellow>金額："
+gui.line_detail.fare: "§6§l整線票價設定"
+gui.line_detail.fare_lore:
+  - "§7一次設定此路線所有站點的票價"
+  - "§7指令: §f/train line fare <路線ID> <free|flat|per_block> [金額]"
+  - ""
+  - "§e左鍵: §f設定整線固定票價 (FLAT)"
+  - "§e右鍵: §f設定整線計程票價 (PER_BLOCK)"
+  - "§cQ 丟棄鍵: §f重設整線為免費 (FREE)"

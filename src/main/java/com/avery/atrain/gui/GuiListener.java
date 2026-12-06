@@ -501,6 +501,27 @@ public class GuiListener implements Listener {
                         lang(player, "gui.confirm.delete_line", Map.of("id", line.getDisplayName())),
                         "line_detail", lineId);
             }
+            case 38 -> {
+                if (event.getClick() == ClickType.DROP || event.getClick() == ClickType.CONTROL_DROP) {
+                    int updated = plugin.getLineManager().applyFareToLine(lineId, FareMode.FREE, 0.0);
+                    TextUtil.send(player, lang(player, "line.fare_updated", Map.of(
+                            "line", TextUtil.escapePlain(line.getDisplayName()),
+                            "mode", lang(player, "station.fare_free"),
+                            "amount", "0",
+                            "count", String.valueOf(Math.max(0, updated)))));
+                    gui.openLineDetail(player, lineId, stopPage);
+                    return;
+                }
+                FareMode targetMode = (isPlainRightClick(event) || isShiftRightClick(event))
+                        ? FareMode.PER_BLOCK : FareMode.FLAT;
+                player.closeInventory();
+                plugin.getChatInputManager().setPending(player, ChatInputManager.Type.LINE_FARE_AMOUNT,
+                        lineId + "|" + targetMode.name());
+                TextUtil.send(player, lang(player, "line.fare_prompt", Map.of(
+                        "line", TextUtil.escapePlain(line.getDisplayName()),
+                        "mode", lang(player, targetMode == FareMode.PER_BLOCK ? "station.fare_per_block" : "station.fare_flat"))));
+                TextUtil.send(player, lang(player, "input.chat_hint"));
+            }
             case 40 -> gui.openRecordSegmentSelect(player, lineId);
             case 50 -> gui.openLineReorder(player, lineId, 0);
             default -> {

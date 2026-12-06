@@ -3,6 +3,7 @@ package com.avery.atrain.command;
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.i18n.LanguageManager;
 import com.avery.atrain.model.FareMode;
+import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.sign.SignDirectionMode;
 import com.avery.atrain.sign.StationSign;
@@ -81,6 +82,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             case "web" -> handleWebCommand(sender, args, lang);
             case "sign" -> handleSignCommand(sender, args, lang);
             case "station" -> handleStationCommand(sender, args, lang);
+            case "line" -> handleLineCommand(sender, args, lang);
             case "version" -> plugin.getUpdateService().displayVersionInfo(sender);
             case "update" -> handleUpdateCommand(sender, args);
             case "help" -> sendHelp(sender);
@@ -437,30 +439,9 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                         sendLang(sender, lang, "station.fare_amount_required");
                         return;
                     }
-                    double amount;
-                    try {
-                        amount = Double.parseDouble(args[4]);
-                    } catch (NumberFormatException e) {
-                        sendLang(sender, lang, "stop.fare_invalid");
-                        return;
-                    }
-                    if (!Double.isFinite(amount)) {
-                        sendLang(sender, lang, "stop.fare_invalid");
-                        return;
-                    }
-                    if (amount < 0.0) {
-                        sendLang(sender, lang, "stop.fare_negative");
-                        return;
-                    }
-                    if (amount > Stop.MAX_FARE) {
-                        String msg = "<red>票價金額不可超過 1,000,000,000。";
-                        if (sender instanceof Player p) {
-                            TextUtil.send(p, msg);
-                        } else {
-                            sender.sendMessage(TextUtil.colorize(msg));
-                        }
-                        return;
-                    }
+                    Double parsed = parseFareAmount(sender, lang, args[4]);
+                    if (parsed == null) return;
+                    double amount = parsed;
                     stop.setFareMode(mode);
                     if (mode == FareMode.FLAT) {
                         stop.setFlatFare(amount);
@@ -478,6 +459,84 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             }
             case "info" -> sendStationInfo(sender, lang, stop);
         }
+    }
+
+    private void handleLineCommand(CommandSender sender, String[] args, LanguageManager lang) {
+        if (!sender.hasPermission("atrain.station.edit") && !sender.hasPermission("atrain.admin")) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
+        if (args.length < 2 || !"fare".equalsIgnoreCase(args[1])) {
+            sendLang(sender, lang, "line.fare_usage");
+            return;
+        }
+        if (args.length < 4) {
+            sendLang(sender, lang, "line.fare_usage");
+            return;
+        }
+        Line line = plugin.getLineManager().getLine(args[2]);
+        if (line == null) {
+            sendLang(sender, lang, "line.not_found", Map.of("id", TextUtil.escapePlain(args[2])));
+            return;
+        }
+        FareMode mode = parseFareMode(args[3]);
+        if (mode == null) {
+            sendLang(sender, lang, "line.fare_usage");
+            return;
+        }
+        double amount = 0.0;
+        if (mode == FareMode.FLAT || mode == FareMode.PER_BLOCK) {
+            if (args.length < 5) {
+                sendLang(sender, lang, "station.fare_amount_required");
+                return;
+            }
+            Double parsed = parseFareAmount(sender, lang, args[4]);
+            if (parsed == null) return;
+            amount = parsed;
+        }
+        int updated = plugin.getLineManager().applyFareToLine(line.getId(), mode, amount);
+        String modeKey = switch (mode) {
+            case FREE -> "station.fare_free";
+            case FLAT -> "station.fare_flat";
+            case PER_BLOCK -> "station.fare_per_block";
+        };
+        String modeLabel = sender instanceof Player p ? lang.get(p, modeKey) : lang.getRaw(lang.getDefaultLanguage(), modeKey);
+        String amountStr = amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
+        sendLang(sender, lang, "line.fare_updated", Map.of(
+                "line", TextUtil.escapePlain(line.getDisplayName()),
+                "mode", modeLabel,
+                "amount", amountStr,
+                "count", String.valueOf(Math.max(0, updated))));
+    }
+
+    private Double parseFareAmount(CommandSender sender, LanguageManager lang, String raw) {
+        double amount;
+        try {
+            amount = Double.parseDouble(raw);
+        } catch (NumberFormatException e) {
+            sendLang(sender, lang, "stop.fare_invalid");
+            return null;
+        }
+        if (!Double.isFinite(amount)) {
+            sendLang(sender, lang, "stop.fare_invalid");
+            return null;
+        }
+        if (amount < 0.0) {
+            sendLang(sender, lang, "stop.fare_negative");
+            return null;
+        }
+        if (amount > Stop.MAX_FARE) {
+            String msg = "<red>票價金額不可超過 1,000,000,000。";
+            if (sender instanceof Player p) {
+                TextUtil.send(p, msg);
+            } else {
+                sender.sendMessage(TextUtil.colorize(msg));
+            }
+            return null;
+        }
+        return amount;
     }
 
     private void sendStationInfo(CommandSender sender, LanguageManager lang, Stop stop) {
@@ -650,6 +709,9 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if (canUseStationCommand(sender)) {
                 options.add("station");
             }
+            if (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin")) {
+                options.add("line");
+            }
             if (sender.hasPermission("atrain.admin")) {
                 options.add("update");
                 options.add("reload");
@@ -668,6 +730,8 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                         ? filter(List.of("bind", "unbind", "refresh"), args[1]) : List.of();
                 case "station" -> canUseStationCommand(sender)
                         ? filter(List.of("public", "allow", "disallow", "fare", "info"), args[1]) : List.of();
+                case "line" -> (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))
+                        ? filter(List.of("fare"), args[1]) : List.of();
                 default -> List.of();
             };
         }
@@ -683,6 +747,14 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if ("station".equals(root) && List.of("public", "allow", "disallow", "fare", "info").contains(sub)
                     && canUseStationCommand(sender)) {
                 return filter(accessibleStopIds(sender, "station"), args[2]);
+            }
+            if ("line".equals(root) && "fare".equals(sub)
+                    && (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))) {
+                List<String> lineIds = new ArrayList<>();
+                for (Line l : plugin.getLineManager().getAllLines()) {
+                    lineIds.add(l.getId());
+                }
+                return filter(lineIds, args[2]);
             }
             return List.of();
         }
@@ -700,10 +772,16 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                     default -> List.of();
                 };
             }
+            if ("line".equals(root) && "fare".equals(sub)
+                    && (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))) {
+                return filter(List.of("free", "flat", "per_block"), args[3]);
+            }
             return List.of();
         }
 
-        if (args.length == 5 && "station".equals(root) && "fare".equals(sub) && canUseStationCommand(sender)) {
+        if (args.length == 5 && (("station".equals(root) && "fare".equals(sub) && canUseStationCommand(sender))
+                || ("line".equals(root) && "fare".equals(sub)
+                && (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))))) {
             if ("flat".equalsIgnoreCase(args[3])) {
                 return filter(List.of("10", "50", "100"), args[4]);
             }

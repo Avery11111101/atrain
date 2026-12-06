@@ -13,7 +13,7 @@
 # ===============================================================
 
 # 設定檔版本（供插件升級自動遷移用，請勿手動更改）
-config-version: 4
+config-version: 5
 
 # 自動更新與檢測設定
 update:
@@ -44,6 +44,10 @@ settings:
   default_segment_seconds: 30
   # 站點導引：行駛時播放礦車移動音效（true = 模擬原版礦車行駛聲）
   cinematic_sound: true
+  # 站點導引：移動音效音量（0.0 ~ 1.0；過高會與原版礦車聲疊加顯得吵雜）
+  cinematic_sound_volume: 0.06
+  # 站點導引：移動音效觸發間隔（tick，20 = 1 秒；建議 >= 25 避免同音軌疊加爆音）
+  cinematic_sound_interval_ticks: 30
   # 站點導引：於動作列（ActionBar）顯示到站倒數秒數（不刷頻聊天室，預設開啟）
   cinematic_countdown: true
   # 建議連結節數（參考值；實際相連車廂仍會整列連動，不會硬性拆列）
@@ -131,8 +135,8 @@ train-consist:
   enabled: true
   # 單列列車最大車廂節數（至少 1）
   max-cars: 4
-  # 相鄰車廂沿軌跡弧長的標準間距（格，至少 1.0）
-  car-spacing: 1.4
+  # 相鄰車廂沿軌跡弧長的標準間距（格，至少 1.2）
+  car-spacing: 1.6
   # 車廂連掛後允許發車的最小停靠緩衝時間（tick，至少 0）
   min-couple-dwell-ticks: 40
 

@@ -19,6 +19,7 @@ public class ChatInputManager {
         LINE_CREATE,
         LINE_RENAME,
         LINE_COLOR,
+        LINE_FARE_AMOUNT,
         SPEED_BLOCK_SPEED
     }
 

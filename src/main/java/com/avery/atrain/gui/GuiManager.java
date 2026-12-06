@@ -788,6 +788,11 @@ public class GuiManager {
                     + plugin.getRouteManager().getRecordedSegmentCount(line, TravelDirection.REVERSE);
         }
         final int displayPointCount = pointCount;
+        inv.setItem(38, new ItemBuilder(Material.GOLD_INGOT)
+                .name(msg(player, "gui.line_detail.fare"))
+                .lore(plugin.getLanguageManager().getList(player, "gui.line_detail.fare_lore"))
+                .build());
+
         inv.setItem(40, new ItemBuilder(recordingThis ? Material.REDSTONE_BLOCK : Material.MAP)
                 .name(msg(player, recordingThis ? "gui.line_detail.manage_record" : "gui.line_detail.record"))
                 .lore(recordingThis

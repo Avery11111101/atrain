@@ -192,9 +192,13 @@ public final class AtrainPlugin extends JavaPlugin {
         }
         
         blueMapManager = new BlueMapManager(this);
-        webMapServer = new WebMapServer(this);
-        if (configManager.isWebMapEnabled()) {
-            webMapServer.start(configManager.getWebMapHost(), configManager.getWebMapPort(), configManager.getWebMapTitle());
+        try {
+            webMapServer = new WebMapServer(this);
+            if (configManager.isWebMapEnabled()) {
+                webMapServer.start(configManager.getWebMapHost(), configManager.getWebMapPort(), configManager.getWebMapTitle());
+            }
+        } catch (Throwable t) {
+            getLogger().warning("初始化 Web 路網圖伺服器失敗：" + t.getMessage());
         }
     }
 
@@ -295,8 +299,15 @@ public final class AtrainPlugin extends JavaPlugin {
         }
         if (webMapServer != null) {
             if (configManager.isWebMapEnabled()) {
-                webMapServer.start(configManager.getWebMapHost(), configManager.getWebMapPort(), configManager.getWebMapTitle());
-                webMapServer.invalidateCache();
+                String webHost = configManager.getWebMapHost();
+                int webPort = configManager.getWebMapPort();
+                String webTitle = configManager.getWebMapTitle();
+                if (webMapServer.isRunningOn(webHost, webPort)) {
+                    webMapServer.updateTitleAndInvalidate(webTitle);
+                } else {
+                    webMapServer.start(webHost, webPort, webTitle);
+                    webMapServer.invalidateCache();
+                }
             } else {
                 webMapServer.stop();
             }

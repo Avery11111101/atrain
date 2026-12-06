@@ -54,6 +54,7 @@ public class WebMapServer {
     private volatile HttpServer server;
     private volatile ExecutorService executor;
     private volatile boolean running;
+    private volatile String boundHost = "";
     private volatile int boundPort = -1;
     private volatile String mapTitle = DEFAULT_TITLE;
     private volatile MapSnapshot cachedSnapshot;
@@ -93,6 +94,7 @@ public class WebMapServer {
                 httpServer.start();
                 this.server = httpServer;
                 this.executor = vExecutor;
+                this.boundHost = bindHost;
                 this.boundPort = httpServer.getAddress().getPort();
                 this.running = true;
                 this.cachedBundle = null;
@@ -107,9 +109,14 @@ public class WebMapServer {
                         }
                     } catch (Throwable ignored) {}
                 }
-                logInfo("Web 路網圖伺服器已啟動於 http://" + bindHost + ":" + this.boundPort + "/");
+                if ("127.0.0.1".equals(bindHost) || "localhost".equalsIgnoreCase(bindHost)) {
+                    logInfo("Web 路網圖伺服器已啟動於 http://" + bindHost + ":" + this.boundPort + "/ （僅限本機；若需從其他電腦或容器連線請將 config.yml 的 web-map.host 設為 0.0.0.0）");
+                } else {
+                    logInfo("Web 路網圖伺服器已啟動於 http://" + bindHost + ":" + this.boundPort + "/");
+                }
             } catch (IOException | IllegalArgumentException e) {
                 this.running = false;
+                this.boundHost = "";
                 this.boundPort = -1;
                 this.server = null;
                 this.executor = null;
@@ -124,6 +131,7 @@ public class WebMapServer {
     public void stop() {
         synchronized (lifecycleLock) {
             running = false;
+            boundHost = "";
             boundPort = -1;
             if (server != null) {
                 try {
@@ -146,6 +154,17 @@ public class WebMapServer {
 
     public int getPort() {
         return running ? boundPort : -1;
+    }
+
+    public boolean isRunningOn(String host, int port) {
+        if (!running) return false;
+        String targetHost = (host == null || host.isBlank()) ? "127.0.0.1" : host.trim();
+        return targetHost.equalsIgnoreCase(boundHost) && port == boundPort;
+    }
+
+    public void updateTitleAndInvalidate(String title) {
+        this.mapTitle = (title == null || title.isBlank()) ? DEFAULT_TITLE : title.trim();
+        invalidateCache();
     }
 
     /**
@@ -173,6 +192,7 @@ public class WebMapServer {
     private void dispatch(HttpExchange exchange, ExchangeHandler handler) throws IOException {
         boolean acquired = false;
         try {
+            drainAndCloseRequestBody(exchange);
             try {
                 acquired = requestSemaphore.tryAcquire(2, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
@@ -183,11 +203,17 @@ public class WebMapServer {
                 return;
             }
             handler.handle(exchange);
+        } catch (Throwable t) {
+            logWarning("處理 Web 地圖請求時發生錯誤 (" + requestPath(exchange) + "): " + t.getMessage());
+            try {
+                if (exchange != null && exchange.getResponseCode() == -1) {
+                    sendText(exchange, 500, "text/plain; charset=utf-8", "500 Internal Server Error");
+                }
+            } catch (Throwable ignored) {}
         } finally {
             if (acquired) {
                 requestSemaphore.release();
             }
-            drainAndCloseRequestBody(exchange);
         }
     }
 
@@ -554,13 +580,13 @@ public class WebMapServer {
                 inlineSvg = inlineSvg.substring(endDecl + 2).stripLeading();
             }
         }
-        return """
+        String template = """
                 <!DOCTYPE html>
                 <html lang="zh-Hant">
                 <head>
                   <meta charset="UTF-8">
                   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                  <title>%s</title>
+                  <title>__ATRAIN_TITLE__</title>
                   <style>
                     :root { color-scheme: dark; --bg: #0f172a; --panel: #1e293b; --border: #334155; --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; }
                     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -568,9 +594,9 @@ public class WebMapServer {
                     header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; z-index: 10; }
                     .brand { font-size: 17px; font-weight: 700; letter-spacing: .3px; margin-right: 8px; }
                     .search-box { position: relative; flex: 1; max-width: 340px; min-width: 180px; }
-                    .search-box input { width: 100%%; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 13px; outline: none; }
+                    .search-box input { width: 100%; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 13px; outline: none; }
                     .search-box input:focus { border-color: var(--accent); }
-                    .search-results { position: absolute; top: 100%%; left: 0; right: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; max-height: 240px; overflow-y: auto; display: none; box-shadow: 0 12px 24px rgba(0,0,0,.45); z-index: 30; }
+                    .search-results { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; max-height: 240px; overflow-y: auto; display: none; box-shadow: 0 12px 24px rgba(0,0,0,.45); z-index: 30; }
                     .search-item { padding: 8px 12px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
                     .search-item:hover { background: #334155; }
                     .search-sub { color: var(--muted); font-size: 11px; }
@@ -600,7 +626,7 @@ public class WebMapServer {
                 </head>
                 <body>
                   <header>
-                    <div class="brand">%s</div>
+                    <div class="brand">__ATRAIN_TITLE__</div>
                     <div class="search-box">
                       <input id="search-input" type="search" placeholder="搜尋站點名稱、ID 或路線..." autocomplete="off">
                       <div id="search-results" class="search-results"></div>
@@ -610,12 +636,12 @@ public class WebMapServer {
                       <button id="zoom-out" type="button">－ 縮小</button>
                       <button id="zoom-reset" type="button">重設視角</button>
                       <button id="refresh-btn" type="button">重新整理</button>
-                      <span id="ver-badge" class="ver-badge">v%d</span>
+                      <span id="ver-badge" class="ver-badge">v__ATRAIN_VERSION__</span>
                     </div>
                   </header>
                   <main>
                     <div id="viewport">
-                      <div id="map-stage">%s</div>
+                      <div id="map-stage">__ATRAIN_SVG__</div>
                       <div class="hint">滾輪縮放・拖曳平移・點擊車站檢視詳情</div>
                     </div>
                     <aside id="detail-panel" class="hidden">
@@ -635,7 +661,7 @@ public class WebMapServer {
                   </main>
                   <script>
                     (function () {
-                      let currentVersion = %d;
+                      let currentVersion = __ATRAIN_VERSION__;
                       let scale = 1, tx = 0, ty = 0;
                       let dragging = false, moved = false, startX = 0, startY = 0;
                       let selectedId = null;
@@ -833,7 +859,12 @@ public class WebMapServer {
                   </script>
                 </body>
                 </html>
-                """.formatted(safeTitle, safeTitle, bundle.version(), inlineSvg, bundle.version());
+                """;
+        String verStr = String.valueOf(bundle.version());
+        return template
+                .replace("__ATRAIN_TITLE__", safeTitle)
+                .replace("__ATRAIN_VERSION__", verStr)
+                .replace("__ATRAIN_SVG__", inlineSvg);
     }
 
     private static String jsonStr(String value) {

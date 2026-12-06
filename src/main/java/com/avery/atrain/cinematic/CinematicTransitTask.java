@@ -33,10 +33,16 @@ public final class CinematicTransitTask {
         final RideableMinecart cart;
         Location lastPos;
         final boolean gravityWasEnabled;
+        final boolean slowWhenEmptyWasEnabled;
+        final Vector derailedVelocityMod;
+        final Vector flyingVelocityMod;
 
         CarEntry(RideableMinecart cart) {
             this.cart = cart;
             this.gravityWasEnabled = cart != null && cart.hasGravity();
+            this.slowWhenEmptyWasEnabled = cart == null || cart.isSlowWhenEmpty();
+            this.derailedVelocityMod = cart != null ? cart.getDerailedVelocityMod().clone() : new Vector(0.5, 0.5, 0.5);
+            this.flyingVelocityMod = cart != null ? cart.getFlyingVelocityMod().clone() : new Vector(0.95, 0.95, 0.95);
         }
     }
 
@@ -306,9 +312,7 @@ public final class CinematicTransitTask {
         for (CarEntry entry : cars) {
             RideableMinecart c = entry.cart;
             if (c == null || !c.isValid() || c.isDead()) continue;
-            c.setGravity(false);
-            // 解除停靠時 maxSpeed=0 的凍結，賦予足夠的最高速度讓伺服器與客戶端正確產生 FOV 與疾馳速度感
-            c.setMaxSpeed(maxSpeed);
+            configureGuidedPhysics(c, maxSpeed);
             entry.lastPos = c.getLocation();
         }
 
@@ -333,7 +337,9 @@ public final class CinematicTransitTask {
 
         moveElapsed++;
         double progress = Math.min(1.0, moveElapsed / (double) moveTicks);
+        double nextProgress = Math.min(1.0, (moveElapsed + 1) / (double) moveTicks);
         double headDist = totalLength * RailPathSampler.smoothTransit(progress);
+        double nextHeadDist = totalLength * RailPathSampler.smoothTransit(nextProgress);
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
         Location headPos = null;
 
@@ -348,11 +354,18 @@ public final class CinematicTransitTask {
                 if (i == 0) {
                     headPos = target;
                 }
+                Location nextTarget = sampleCarLocation(nextHeadDist - i * carSpacing);
+                Vector expectedStep = (nextTarget != null && target.getWorld() != null
+                        && target.getWorld().equals(nextTarget.getWorld()))
+                        ? nextTarget.toVector().subtract(target.toVector())
+                        : new Vector(0, 0, 0);
+
                 Location curPos = c.getLocation();
                 if (curPos.getWorld() == null || !curPos.getWorld().equals(target.getWorld())
-                        || curPos.distanceSquared(target) > 4.0) {
+                        || curPos.distanceSquared(target) > 0.36) {
                     c.teleport(target);
-                    c.setVelocity(new Vector(0, 0, 0));
+                    c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
+                    c.setVelocity(expectedStep);
                 } else {
                     Vector delta = target.toVector().subtract(curPos.toVector());
                     double speed = delta.length();
@@ -385,19 +398,23 @@ public final class CinematicTransitTask {
 
     private void playMovingSound(Location at, double progress) {
         if (!plugin.getConfigManager().isCinematicSoundEnabled()) return;
-        if ((moveElapsed - 1) % 5 != 0) return;
+        int interval = plugin.getConfigManager().getCinematicSoundIntervalTicks();
+        if ((moveElapsed - 1) % interval != 0) return;
+        float volume = plugin.getConfigManager().getCinematicSoundVolume();
+        if (volume <= 0f) return;
         float pitch = (progress < 0.15 || progress > 0.85) ? 0.90f : 1.05f;
         List<Player> passengers = getOnlinePassengers();
         java.util.Set<UUID> passengerIds = new java.util.HashSet<>(passengers.size());
         for (Player p : passengers) {
             passengerIds.add(p.getUniqueId());
-            p.playSound(p.getLocation(), Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, 0.28f, pitch);
+            p.playSound(p.getLocation(), Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, volume, pitch);
         }
         if (at != null && at.getWorld() != null) {
+            float nearbyVol = volume * 0.7f;
             for (Player nearby : at.getWorld().getPlayers()) {
                 if (passengerIds.contains(nearby.getUniqueId())) continue;
                 if (nearby.getLocation().distanceSquared(at) <= 256.0) {
-                    nearby.playSound(at, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, 0.20f, pitch);
+                    nearby.playSound(at, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, nearbyVol, pitch);
                 }
             }
         }
@@ -461,6 +478,7 @@ public final class CinematicTransitTask {
     }
 
     private void arrive() {
+        stopMovingSound();
         clearCountdown();
         Stop target = plugin.getStopManager().getStop(targetStopId);
         if (target == null) {
@@ -475,7 +493,7 @@ public final class CinematicTransitTask {
             if (c == null || !c.isValid() || c.isDead()) continue;
             Location stopLoc = (i == 0)
                     ? (end != null ? end : RailPathSampler.sampleAtDistance(path, totalLength))
-                    : RailPathSampler.sampleAtDistance(path, totalLength - i * carSpacing);
+                    : sampleCarLocation(totalLength - i * carSpacing);
             if (stopLoc == null) stopLoc = end;
             if (stopLoc != null) {
                 c.teleport(stopLoc);
@@ -506,11 +524,20 @@ public final class CinematicTransitTask {
         }
     }
 
+    private void configureGuidedPhysics(RideableMinecart c, double maxSpeed) {
+        c.setGravity(false);
+        c.setSlowWhenEmpty(false);
+        c.setDerailedVelocityMod(new Vector(1, 1, 1));
+        c.setFlyingVelocityMod(new Vector(1, 1, 1));
+        c.setMaxSpeed(maxSpeed);
+    }
+
     private void freezeCart(CarEntry entry) {
         RideableMinecart c = entry.cart;
         entry.lastPos = null;
         if (c == null || !c.isValid() || c.isDead()) return;
         c.setGravity(false);
+        c.setSlowWhenEmpty(false);
         c.setVelocity(new Vector(0, 0, 0));
         c.setMaxSpeed(0);
     }
@@ -529,6 +556,9 @@ public final class CinematicTransitTask {
             RideableMinecart c = entry.cart;
             if (c != null && c.isValid() && !c.isDead()) {
                 c.setGravity(entry.gravityWasEnabled);
+                c.setSlowWhenEmpty(entry.slowWhenEmptyWasEnabled);
+                c.setDerailedVelocityMod(entry.derailedVelocityMod);
+                c.setFlyingVelocityMod(entry.flyingVelocityMod);
                 c.setMaxSpeed(0.4);
             }
         }

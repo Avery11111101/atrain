@@ -58,6 +58,7 @@ public class ChatInputListener implements Listener {
             case LINE_CREATE -> applyLineCreate(player, message);
             case LINE_RENAME -> applyLineRename(player, pending, message);
             case LINE_COLOR -> applyLineColor(player, pending, message);
+            case LINE_FARE_AMOUNT -> applyLineFareAmount(player, pending, message);
             case SPEED_BLOCK_SPEED -> applySpeedBlockSpeed(player, pending, message);
         }
     }
@@ -202,6 +203,29 @@ public class ChatInputListener implements Listener {
         saveAndFinish(player, pending, "stop.admin_info_set", Map.of("info", stop.getAdminInfo().isBlank() ? "-" : stop.getAdminInfo()));
     }
 
+    private Double parseFareAmount(Player player, String raw) {
+        double amount;
+        try {
+            amount = Double.parseDouble(raw.trim());
+        } catch (NumberFormatException e) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_invalid"));
+            return null;
+        }
+        if (!Double.isFinite(amount)) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_invalid"));
+            return null;
+        }
+        if (amount < 0.0) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_negative"));
+            return null;
+        }
+        if (amount > Stop.MAX_FARE) {
+            TextUtil.send(player, "<red>票價金額不可超過 1,000,000,000。");
+            return null;
+        }
+        return amount;
+    }
+
     private void applyStopFareAmount(Player player, ChatInputManager.Pending pending, String message) {
         Stop stop = requireStop(player, pending);
         if (stop == null) return;
@@ -210,25 +234,9 @@ public class ChatInputListener implements Listener {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
             return;
         }
-        double amount;
-        try {
-            amount = Double.parseDouble(message.trim());
-        } catch (NumberFormatException e) {
-            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_invalid"));
-            return;
-        }
-        if (!Double.isFinite(amount)) {
-            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_invalid"));
-            return;
-        }
-        if (amount < 0.0) {
-            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.fare_negative"));
-            return;
-        }
-        if (amount > Stop.MAX_FARE) {
-            TextUtil.send(player, "<red>票價金額不可超過 1,000,000,000。");
-            return;
-        }
+        Double parsed = parseFareAmount(player, message);
+        if (parsed == null) return;
+        double amount = parsed;
 
         if (stop.getFareMode() == FareMode.PER_BLOCK) {
             stop.setFarePerBlock(amount);
@@ -249,6 +257,43 @@ public class ChatInputListener implements Listener {
                 : String.format(Locale.ROOT, "%.2f", amount);
         saveAndFinish(player, pending, "stop.fare_amount_set",
                 Map.of("mode", modeLabel, "amount", amountStr));
+    }
+
+    private void applyLineFareAmount(Player player, ChatInputManager.Pending pending, String message) {
+        if (!player.hasPermission("atrain.station.edit")) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
+        String ctx = pending.contextId();
+        String[] parts = ctx != null ? ctx.split("\\|", 2) : new String[0];
+        String lineId = parts.length > 0 ? parts[0] : "";
+        FareMode mode = parts.length > 1 ? FareMode.fromString(parts[1]) : FareMode.FLAT;
+        if (mode == null || mode == FareMode.FREE) mode = FareMode.FLAT;
+
+        var line = plugin.getLineManager().getLine(lineId);
+        if (line == null) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "line.not_found", Map.of("id", lineId)));
+            return;
+        }
+        Double parsed = parseFareAmount(player, message);
+        if (parsed == null) return;
+        double amount = parsed;
+
+        int updated = plugin.getLineManager().applyFareToLine(lineId, mode, amount);
+        plugin.getChatInputManager().clear(player);
+        String modeKey = mode == FareMode.PER_BLOCK ? "station.fare_per_block" : "station.fare_flat";
+        String modeLabel = plugin.getLanguageManager().get(player, modeKey);
+        String amountStr = amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
+        TextUtil.send(player, plugin.getLanguageManager().get(player, "line.fare_updated", Map.of(
+                "line", TextUtil.escapePlain(line.getDisplayName()),
+                "mode", modeLabel,
+                "amount", amountStr,
+                "count", String.valueOf(Math.max(0, updated)))));
+        plugin.getGuiManager().openLineDetail(player, lineId, 0);
     }
 
     private Stop requireStop(Player player, ChatInputManager.Pending pending) {
@@ -275,8 +320,11 @@ public class ChatInputListener implements Listener {
             }
             return;
         }
-        if (pending.type() == ChatInputManager.Type.LINE_RENAME || pending.type() == ChatInputManager.Type.LINE_COLOR) {
-            plugin.getGuiManager().openLineDetail(player, pending.contextId(), 0);
+        if (pending.type() == ChatInputManager.Type.LINE_RENAME
+                || pending.type() == ChatInputManager.Type.LINE_COLOR
+                || pending.type() == ChatInputManager.Type.LINE_FARE_AMOUNT) {
+            String lineId = pending.contextId().split("\\|", 2)[0];
+            plugin.getGuiManager().openLineDetail(player, lineId, 0);
             return;
         }
         if (pending.type() == ChatInputManager.Type.SPEED_BLOCK_SPEED) {

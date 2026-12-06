@@ -430,13 +430,29 @@ public class TrainController {
     }
 
     private void processGroup(List<RideableMinecart> group, boolean autoStop, double cruise, double curve) {
-        // 逐車清除 mustLeave：離開該站的車廂即解除封鎖（不論 auto_stop 狀態）
+        // 整列所有車廂都完全離開該站金磚後才清除 mustLeave，避免尾端車廂經過月台時二次觸發停靠卡住
+        java.util.Set<String> activeMustLeaveStops = new java.util.HashSet<>();
         for (RideableMinecart c : group) {
             String ms = mustLeave.get(c.getUniqueId());
-            if (ms == null) continue;
+            if (ms != null) activeMustLeaveStops.add(ms);
+        }
+        for (String ms : activeMustLeaveStops) {
             Stop s = plugin.getStopManager().getStop(ms);
-            if (s == null || !s.containsRail(c.getLocation())) {
-                mustLeave.remove(c.getUniqueId());
+            boolean anyOnStop = false;
+            if (s != null) {
+                for (RideableMinecart c : group) {
+                    if (s.containsRail(c.getLocation())) {
+                        anyOnStop = true;
+                        break;
+                    }
+                }
+            }
+            if (!anyOnStop) {
+                for (RideableMinecart c : group) {
+                    if (ms.equals(mustLeave.get(c.getUniqueId()))) {
+                        mustLeave.remove(c.getUniqueId());
+                    }
+                }
             }
         }
 
