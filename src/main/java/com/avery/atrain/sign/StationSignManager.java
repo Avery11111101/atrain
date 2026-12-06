@@ -330,4 +330,51 @@ public class StationSignManager {
         }
         return name;
     }
+
+    /**
+     * 尋找指定位置 {@code maxDistance} 格範圍內最近的已註冊站點（供自動帶入站點使用）。
+     */
+    public Stop findNearestStop(Location loc, double maxDistance) {
+        if (loc == null || loc.getWorld() == null || plugin.getStopManager() == null) {
+            return null;
+        }
+        String worldName = loc.getWorld().getName();
+        double maxDistSq = maxDistance * maxDistance;
+        Stop best = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (Stop stop : plugin.getStopManager().getAllStops()) {
+            if (stop == null || !worldName.equals(stop.getWorld())) {
+                continue;
+            }
+            double dSq = distanceSquaredToStop(loc, stop);
+            if (dSq <= maxDistSq && dSq < bestDistSq) {
+                bestDistSq = dSq;
+                best = stop;
+            }
+        }
+        return best;
+    }
+
+    private static double distanceSquaredToStop(Location loc, Stop stop) {
+        double best = Double.MAX_VALUE;
+        Location primary = stop.getPrimaryRailLocation();
+        if (primary != null && loc.getWorld().equals(primary.getWorld())) {
+            best = Math.min(best, primary.distanceSquared(loc));
+        }
+        Location reverseRail = stop.getRailLocation(TravelDirection.REVERSE);
+        if (reverseRail != null && loc.getWorld().equals(reverseRail.getWorld())) {
+            best = Math.min(best, reverseRail.distanceSquared(loc));
+        }
+        for (Location goldLoc : stop.getGoldLocations(loc.getWorld())) {
+            best = Math.min(best, goldLoc.distanceSquared(loc));
+        }
+        for (String key : stop.getReturnGoldBlocks()) {
+            int[] coords = Stop.parseKey(key);
+            if (coords == null) continue;
+            Location returnGoldLoc = new Location(loc.getWorld(), coords[0] + 0.5, coords[1] + 0.5, coords[2] + 0.5);
+            best = Math.min(best, returnGoldLoc.distanceSquared(loc));
+        }
+        return best;
+    }
 }

@@ -524,6 +524,12 @@ public class GuiManager {
                     .build());
         }
 
+        inv.setItem(GuiSlots.STATION_SIGN_HINT, new ItemBuilder(Material.OAK_HANGING_SIGN)
+                .name(msg(player, "gui.station_edit.sign_hint"))
+                .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.sign_hint_lore",
+                        safePh(Map.of("id", stop.getId()))))
+                .build());
+
         String ownerDisplay = (stop.getOwnerUuid() != null && !stop.getOwnerName().isBlank())
                 ? stop.getOwnerName()
                 : plugin.getLanguageManager().get(player, "station.owner_system");
@@ -533,6 +539,7 @@ public class GuiManager {
                                 ? "gui.station_edit.public_on" : "gui.station_edit.public_off"))
                         .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.public_lore",
                                 safePh(Map.of(
+                                        "id", stop.getId(),
                                         "owner", ownerDisplay,
                                         "whitelist", String.valueOf(stop.getAllowedPlayers().size())))))
                         .build());
@@ -543,13 +550,13 @@ public class GuiManager {
         inv.setItem(GuiSlots.STATION_FARE_MODE, new ItemBuilder(Material.GOLD_INGOT)
                 .name(msg(player, "gui.station_edit.fare_mode", Map.of("mode", modeLabel)))
                 .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.fare_mode_lore",
-                        Map.of("mode", modeLabel, "fare", formatFareDisplay(player, stop))))
+                        safePh(Map.of("id", stop.getId(), "mode", modeLabel, "fare", formatFareDisplay(player, stop)))))
                 .build());
 
         inv.setItem(GuiSlots.STATION_FARE_AMOUNT, new ItemBuilder(Material.EMERALD)
                 .name(msg(player, "gui.station_edit.fare_amount", Map.of("amount", amountStr)))
                 .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.fare_amount_lore",
-                        Map.of("mode", modeLabel, "amount", amountStr)))
+                        safePh(Map.of("id", stop.getId(), "mode", modeLabel, "amount", amountStr))))
                 .build());
 
         fillBorder(inv);

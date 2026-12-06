@@ -49,6 +49,8 @@ public final class CinematicTransitTask {
     private Phase phase = Phase.DWELLING;
     private List<Location> path = List.of();
     private double totalLength;
+    private List<Location> prevPath = List.of();
+    private double prevTotalLength;
     private int moveTicks;
     private int moveElapsed;
     private String targetStopName = "";
@@ -259,6 +261,10 @@ public final class CinematicTransitTask {
             return;
         }
 
+        if (path != null && path.size() >= 2) {
+            prevPath = path;
+            prevTotalLength = totalLength;
+        }
         path = RailPathSampler.betweenStops(currentStop, target, plugin.getRouteManager(), direction);
         if (path == null || path.size() < 2) {
             Location fromLoc = currentStop.getRailLocation(direction);
@@ -295,7 +301,8 @@ public final class CinematicTransitTask {
         lastDwellCarCount = -1;
         phase = Phase.MOVING;
 
-        double maxSpeed = Math.max(1.0, line.getMaxSpeed() * 2.5);
+        double peakSpeed = moveTicks > 0 ? (1.35 * totalLength / moveTicks) : 1.0;
+        double maxSpeed = Math.max(2.0, Math.max(line.getMaxSpeed() * 2.5, peakSpeed * 1.5));
         for (CarEntry entry : cars) {
             RideableMinecart c = entry.cart;
             if (c == null || !c.isValid() || c.isDead()) continue;
@@ -336,17 +343,22 @@ public final class CinematicTransitTask {
             if (c == null || !c.isValid() || c.isDead()) continue;
 
             double carDist = headDist - i * carSpacing;
-            Location target = RailPathSampler.sampleAtDistance(path, carDist);
+            Location target = sampleCarLocation(carDist);
             if (target != null) {
                 if (i == 0) {
                     headPos = target;
                 }
-                if (entry.lastPos != null && entry.lastPos.getWorld() != null
-                        && entry.lastPos.getWorld().equals(target.getWorld())) {
-                    Vector vel = target.toVector().subtract(entry.lastPos.toVector());
-                    c.setVelocity(vel);
+                Location curPos = c.getLocation();
+                if (curPos.getWorld() == null || !curPos.getWorld().equals(target.getWorld())
+                        || curPos.distanceSquared(target) > 4.0) {
+                    c.teleport(target);
+                    c.setVelocity(new Vector(0, 0, 0));
+                } else {
+                    Vector delta = target.toVector().subtract(curPos.toVector());
+                    double speed = delta.length();
+                    c.setMaxSpeed(Math.max(2.0, speed * 1.5 + 0.5));
+                    c.setVelocity(delta);
                 }
-                c.teleport(target);
                 entry.lastPos = target;
             }
         }
@@ -361,12 +373,34 @@ public final class CinematicTransitTask {
         }
     }
 
+    private Location sampleCarLocation(double carDist) {
+        if (carDist < 0.0 && prevPath != null && prevPath.size() >= 2) {
+            double prevDist = prevTotalLength + carDist;
+            if (prevDist >= 0.0) {
+                return RailPathSampler.sampleAtDistance(prevPath, prevDist);
+            }
+        }
+        return RailPathSampler.sampleAtDistance(path, carDist);
+    }
+
     private void playMovingSound(Location at, double progress) {
         if (!plugin.getConfigManager().isCinematicSoundEnabled()) return;
-        if (at == null || at.getWorld() == null) return;
-        if ((moveElapsed - 1) % 12 != 0) return;
-        float pitch = (progress < 0.2 || progress > 0.8) ? 0.85f : 1.05f;
-        at.getWorld().playSound(at, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, 0.35f, pitch);
+        if ((moveElapsed - 1) % 5 != 0) return;
+        float pitch = (progress < 0.15 || progress > 0.85) ? 0.90f : 1.05f;
+        List<Player> passengers = getOnlinePassengers();
+        java.util.Set<UUID> passengerIds = new java.util.HashSet<>(passengers.size());
+        for (Player p : passengers) {
+            passengerIds.add(p.getUniqueId());
+            p.playSound(p.getLocation(), Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, 0.28f, pitch);
+        }
+        if (at != null && at.getWorld() != null) {
+            for (Player nearby : at.getWorld().getPlayers()) {
+                if (passengerIds.contains(nearby.getUniqueId())) continue;
+                if (nearby.getLocation().distanceSquared(at) <= 256.0) {
+                    nearby.playSound(at, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, 0.20f, pitch);
+                }
+            }
+        }
     }
 
     private void stopMovingSound() {
@@ -427,7 +461,6 @@ public final class CinematicTransitTask {
     }
 
     private void arrive() {
-        stopMovingSound();
         clearCountdown();
         Stop target = plugin.getStopManager().getStop(targetStopId);
         if (target == null) {

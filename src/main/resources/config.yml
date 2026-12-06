@@ -49,7 +49,7 @@ settings:
   # 建議連結節數（參考值；實際相連車廂仍會整列連動，不會硬性拆列）
   train_max_cars: 4
   # 自動連結偵測距離：相鄰礦車中心距離在此範圍內視為同一列（過大會誤併鄰近他列）
-  train_couple_distance: 1.6
+  train_couple_distance: 2.0
   # 站點生成礦車的前置延遲（tick，20 = 1 秒）
   cart_spawn_delay: 40
   # 發車前的延遲（tick，20 = 1 秒）

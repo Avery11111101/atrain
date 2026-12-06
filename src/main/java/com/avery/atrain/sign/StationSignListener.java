@@ -59,17 +59,24 @@ public class StationSignListener implements Listener {
 
         Player player = event.getPlayer();
         String stopId = plainLine(event.line(1));
-        if (stopId.isEmpty()) {
-            event.setCancelled(true);
-            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.not_found", Map.of("id", "(空)")));
-            return;
-        }
-
-        Stop stop = plugin.getStopManager().getStop(stopId);
-        if (stop == null) {
-            event.setCancelled(true);
-            TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.not_found", Map.of("id", stopId)));
-            return;
+        Stop stop;
+        if (stopId.isEmpty() || ("auto".equalsIgnoreCase(stopId) && plugin.getStopManager().getStop(stopId) == null)) {
+            stop = signManager.findNearestStop(event.getBlock().getLocation(), 32.0);
+            if (stop == null) {
+                stop = signManager.findNearestStop(player.getLocation(), 32.0);
+            }
+            if (stop == null) {
+                event.setCancelled(true);
+                TextUtil.send(player, "<red>附近 32 格內找不到任何車站，請站在車站旁或於第二行輸入站點 ID。");
+                return;
+            }
+        } else {
+            stop = plugin.getStopManager().getStop(stopId);
+            if (stop == null) {
+                event.setCancelled(true);
+                TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.not_found", Map.of("id", stopId)));
+                return;
+            }
         }
 
         if (!canEditSign(player, stop)) {

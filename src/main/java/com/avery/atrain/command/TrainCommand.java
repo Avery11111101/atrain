@@ -174,22 +174,48 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                     sendLang(sender, lang, "error.players_only");
                     return;
                 }
-                if (args.length < 3) {
-                    sendLang(sender, lang, "sign.bind_usage");
-                    return;
-                }
-                Stop stop = stopMgr.getStop(args[2]);
-                if (stop == null) {
-                    sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
-                    return;
-                }
-                if (!stopMgr.canManageStop(p, stop) && !p.hasPermission("atrain.sign.edit")) {
-                    sendLang(sender, lang, "error.no_permission");
-                    return;
-                }
                 Block target = p.getTargetBlockExact(5);
                 if (target == null || !(target.getState() instanceof Sign)) {
                     sendLang(sender, lang, "sign.need_target");
+                    return;
+                }
+                Stop stop;
+                SignDirectionMode mode = SignDirectionMode.AUTO;
+                if (args.length < 3 || "auto".equalsIgnoreCase(args[2]) && stopMgr.getStop(args[2]) == null) {
+                    stop = signMgr.findNearestStop(target.getLocation(), 32.0);
+                    if (stop == null) {
+                        stop = signMgr.findNearestStop(p.getLocation(), 32.0);
+                    }
+                    if (stop == null) {
+                        TextUtil.send(p, "<red>附近 32 格內找不到任何車站，請站在車站旁或指定站點 ID。");
+                        return;
+                    }
+                    if (args.length >= 3) {
+                        SignDirectionMode parsed = parseSignDirectionMode(args[2]);
+                        if (parsed != null) mode = parsed;
+                    }
+                } else {
+                    SignDirectionMode maybeMode = args.length == 3 ? parseSignDirectionMode(args[2]) : null;
+                    if (maybeMode != null && stopMgr.getStop(args[2]) == null) {
+                        stop = signMgr.findNearestStop(target.getLocation(), 32.0);
+                        if (stop == null) {
+                            stop = signMgr.findNearestStop(p.getLocation(), 32.0);
+                        }
+                        if (stop == null) {
+                            TextUtil.send(p, "<red>附近 32 格內找不到任何車站，請站在車站旁或指定站點 ID。");
+                            return;
+                        }
+                        mode = maybeMode;
+                    } else {
+                        stop = stopMgr.getStop(args[2]);
+                        if (stop == null) {
+                            sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                            return;
+                        }
+                    }
+                }
+                if (!stopMgr.canManageStop(p, stop) && !p.hasPermission("atrain.sign.edit")) {
+                    sendLang(sender, lang, "error.no_permission");
                     return;
                 }
                 StationSign existing = signMgr.getSignAt(target.getLocation());
@@ -206,6 +232,14 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                     TextUtil.send(p, "<red>無權限：告示牌必須位於站點 32 格範圍內。");
                     return;
                 }
+                if (args.length >= 4) {
+                    SignDirectionMode explicitMode = parseSignDirectionMode(args[3]);
+                    if (explicitMode == null) {
+                        sendLang(sender, lang, "sign.bind_usage");
+                        return;
+                    }
+                    mode = explicitMode;
+                }
                 SignChangeEvent checkEvent = new SignChangeEvent(
                         target,
                         p,
@@ -216,14 +250,6 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 if (checkEvent.isCancelled()) {
                     sendLang(sender, lang, "error.no_permission");
                     return;
-                }
-                SignDirectionMode mode = SignDirectionMode.AUTO;
-                if (args.length >= 4) {
-                    mode = parseSignDirectionMode(args[3]);
-                    if (mode == null) {
-                        sendLang(sender, lang, "sign.bind_usage");
-                        return;
-                    }
                 }
                 if (signMgr.bindSign(target.getLocation(), stop.getId(), mode)) {
                     signMgr.refreshSignsForStop(stop.getId());

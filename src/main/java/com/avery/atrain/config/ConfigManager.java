@@ -92,11 +92,11 @@ public class ConfigManager {
         plugin.saveConfig();
     }
     public int getTrainMaxCars() { return Math.max(1, config.getInt("settings.train_max_cars", 4)); }
-    public double getTrainCoupleDistance() { return config.getDouble("settings.train_couple_distance", 1.6); }
+    public double getTrainCoupleDistance() { return config.getDouble("settings.train_couple_distance", 2.0); }
 
     public boolean isTrainConsistEnabled() { return config.getBoolean("train-consist.enabled", true); }
     public int getTrainConsistMaxCars() { return Math.max(1, config.getInt("train-consist.max-cars", 4)); }
-    public double getTrainConsistCarSpacing() { return Math.max(1.0, config.getDouble("train-consist.car-spacing", 1.4)); }
+    public double getTrainConsistCarSpacing() { return Math.max(1.2, config.getDouble("train-consist.car-spacing", 1.6)); }
     public int getTrainConsistMinCoupleDwellTicks() { return Math.max(0, config.getInt("train-consist.min-couple-dwell-ticks", 40)); }
     public int getSpawnDelay() { return config.getInt("settings.cart_spawn_delay", 40); }
     public int getDepartureDelay() { return config.getInt("settings.cart_departure_delay", 80); }

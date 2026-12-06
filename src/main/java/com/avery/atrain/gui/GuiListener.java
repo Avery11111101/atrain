@@ -282,6 +282,12 @@ public class GuiListener implements Listener {
                 }
                 gui.openLineList(player, 0, null, stopId);
             }
+            case GuiSlots.STATION_SIGN_HINT -> {
+                player.closeInventory();
+                TextUtil.send(player, lang(player, "gui.station_edit.sign_hint_chat",
+                        Map.of("id", TextUtil.escapePlain(stopId),
+                                "name", TextUtil.escapePlain(stop.getDisplayName()))));
+            }
             case GuiSlots.STATION_PUBLIC_TOGGLE -> {
                 stop.setPublicAccess(!stop.isPublicAccess());
                 plugin.getDataStore().save();
