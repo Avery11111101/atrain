@@ -159,9 +159,6 @@ public class ChatInputListener implements Listener {
             return;
         }
         stop.setDisplayName(message.trim());
-        if (plugin.getWebMapServer() != null) {
-            plugin.getWebMapServer().invalidateCache();
-        }
         if (plugin.getStationSignManager() != null) {
             plugin.getStationSignManager().refreshSignsForStop(stop.getId());
         }
@@ -240,9 +237,6 @@ public class ChatInputListener implements Listener {
                 stop.setFareMode(FareMode.FLAT);
             }
             stop.setFlatFare(amount);
-        }
-        if (plugin.getWebMapServer() != null) {
-            plugin.getWebMapServer().invalidateCache();
         }
         String modeKey = switch (stop.getFareMode()) {
             case FREE -> "station.fare_free";

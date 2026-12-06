@@ -67,10 +67,7 @@ public final class CinematicTransitManager {
             return false;
         }
 
-        Line line = plugin.getStopManager().resolveDisplayLine(stop, cart.getLocation());
-        if (line == null && !stop.getLineIds().isEmpty()) {
-            line = plugin.getLineManager().getLine(stop.getLineIds().get(0));
-        }
+        Line line = resolveLineForStop(stop, cart.getLocation());
         if (line == null) {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "cinematic.no_line"));
             return false;
@@ -88,6 +85,23 @@ public final class CinematicTransitManager {
         int dwellTicks = calculateDwellTicks(stop, line.getId(), direction);
         task.beginDwell(dwellTicks);
         return true;
+    }
+
+    /** 判斷在指定站點與月台位置上車是否會被導引模式視為終點站移出礦車 */
+    public boolean isTerminus(Stop stop, org.bukkit.Location at) {
+        if (stop == null) return false;
+        Line line = resolveLineForStop(stop, at);
+        if (line == null) return false;
+        TravelDirection direction = resolveTravelDirection(stop, at, line);
+        return line.getNextStopId(stop.getId(), direction) == null;
+    }
+
+    private Line resolveLineForStop(Stop stop, org.bukkit.Location at) {
+        Line line = plugin.getStopManager().resolveDisplayLine(stop, at);
+        if (line == null && !stop.getLineIds().isEmpty()) {
+            line = plugin.getLineManager().getLine(stop.getLineIds().get(0));
+        }
+        return line;
     }
 
     /** 計算發車所需停留 Ticks，確保同一站點/路線發車間隔至少 1 秒 (20 ticks) */

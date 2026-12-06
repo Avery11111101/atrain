@@ -12,6 +12,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -382,22 +383,36 @@ public class WebMapServer {
     }
 
     private static StationCoord resolveCoord(Stop stop) {
+        if (stop == null) return null;
+        String worldName = stop.getWorld();
+        String fallbackWorld = (worldName != null && !worldName.isBlank()) ? worldName : "world";
+        int[] firstGold = firstParsedGoldCoord(stop);
         if (Bukkit.getServer() != null) {
             try {
+                World world = (worldName != null && !worldName.isBlank()) ? Bukkit.getWorld(worldName) : null;
+                if (world != null && firstGold != null && !world.isChunkLoaded(firstGold[0] >> 4, firstGold[2] >> 4)) {
+                    return new StationCoord(world.getName(), firstGold[0] + 0.5, firstGold[1] + 1.0, firstGold[2] + 0.5);
+                }
                 Location loc = stop.getPrimaryRailLocation();
                 if (loc != null && loc.getWorld() != null) {
                     return new StationCoord(loc.getWorld().getName(), loc.getX(), loc.getY(), loc.getZ());
                 }
             } catch (Throwable ignored) {}
         }
-        String fallbackWorld = (stop.getWorld() != null && !stop.getWorld().isBlank()) ? stop.getWorld() : "world";
+        if (firstGold != null) {
+            return new StationCoord(fallbackWorld, firstGold[0] + 0.5, firstGold[1] + 1.0, firstGold[2] + 0.5);
+        }
+        return null;
+    }
+
+    private static int[] firstParsedGoldCoord(Stop stop) {
         for (String key : stop.getGoldBlocks()) {
             int[] p = Stop.parseKey(key);
-            if (p != null) return new StationCoord(fallbackWorld, p[0] + 0.5, p[1] + 1.0, p[2] + 0.5);
+            if (p != null) return p;
         }
         for (String key : stop.getReturnGoldBlocks()) {
             int[] p = Stop.parseKey(key);
-            if (p != null) return new StationCoord(fallbackWorld, p[0] + 0.5, p[1] + 1.0, p[2] + 0.5);
+            if (p != null) return p;
         }
         return null;
     }

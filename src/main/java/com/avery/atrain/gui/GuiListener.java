@@ -285,9 +285,6 @@ public class GuiListener implements Listener {
             case GuiSlots.STATION_PUBLIC_TOGGLE -> {
                 stop.setPublicAccess(!stop.isPublicAccess());
                 plugin.getDataStore().save();
-                if (plugin.getWebMapServer() != null) {
-                    plugin.getWebMapServer().invalidateCache();
-                }
                 TextUtil.send(player, lang(player,
                         stop.isPublicAccess() ? "stop.public_enabled" : "stop.public_disabled",
                         Map.of("stop", stop.getDisplayName())));
@@ -301,9 +298,6 @@ public class GuiListener implements Listener {
                 };
                 stop.setFareMode(nextMode);
                 plugin.getDataStore().save();
-                if (plugin.getWebMapServer() != null) {
-                    plugin.getWebMapServer().invalidateCache();
-                }
                 TextUtil.send(player, lang(player, "stop.fare_mode_changed",
                         Map.of("mode", fareModeLabel(player, nextMode))));
                 gui.openStationEdit(player, stopId);

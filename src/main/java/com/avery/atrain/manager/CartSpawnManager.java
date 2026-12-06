@@ -117,6 +117,14 @@ public class CartSpawnManager {
             return false;
         }
         Stop nextStop = resolveNextStopForBoarding(stop, at);
+        // 平滑導引模式下，終點站上車後會被立即移出礦車，避免 FLAT 票價預先誤扣
+        if (nextStop == null
+                && plugin.getConfigManager() != null
+                && plugin.getConfigManager().isCinematicTransitEnabled()
+                && plugin.getCinematicTransitManager() != null
+                && plugin.getCinematicTransitManager().isTerminus(stop, at)) {
+            return true;
+        }
         FareResult fareResult = fareService.tryChargeBoarding(player, stop, nextStop);
         if (!fareResult.allowed()) {
             if (FareResult.REASON_PRIVATE_DENIED.equals(fareResult.reasonCode())) {
