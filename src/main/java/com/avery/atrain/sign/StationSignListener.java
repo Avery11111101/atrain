@@ -1,6 +1,7 @@
 package com.avery.atrain.sign;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.command.TrainCommand;
 import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
@@ -74,6 +75,13 @@ public class StationSignListener implements Listener {
         if (!canEditSign(player, stop)) {
             event.setCancelled(true);
             TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
+
+        if (!hasAdminSignEditPermission(player)
+                && !TrainCommand.isWithinStationSignRange(event.getBlock().getLocation(), stop, 32.0)) {
+            event.setCancelled(true);
+            TextUtil.send(player, "<red>無權限：告示牌必須位於站點 32 格範圍內。");
             return;
         }
 
@@ -190,14 +198,18 @@ public class StationSignListener implements Listener {
     }
 
     private static boolean canEditSign(Player player, Stop stop) {
-        if (player.hasPermission("atrain.admin")
-                || player.hasPermission("atrain.sign.edit")
-                || player.hasPermission("atrain.station.edit")) {
+        if (hasAdminSignEditPermission(player)) {
             return true;
         }
         return stop != null
                 && stop.isOwnedBy(player.getUniqueId())
                 && player.hasPermission("atrain.station.own");
+    }
+
+    private static boolean hasAdminSignEditPermission(Player player) {
+        return player.hasPermission("atrain.admin")
+                || player.hasPermission("atrain.sign.edit")
+                || player.hasPermission("atrain.station.edit");
     }
 
     private static String plainLine(Component component) {

@@ -46,10 +46,6 @@ public class CartSpawnManager {
     private final Set<UUID> pendingMounts = ConcurrentHashMap.newKeySet();
     private final Map<UUID, UUID> preAuthorizedRiderByCart = new ConcurrentHashMap<>();
 
-    private record SpawnRequest(Player player, Block clickedRail) {}
-    private final Map<String, java.util.Queue<SpawnRequest>> spawnQueues = new ConcurrentHashMap<>();
-    private final Map<String, Long> lastOccupiedTick = new ConcurrentHashMap<>(); // 紀錄最後一次被佔用的 Tick
-
     public CartSpawnManager(AtrainPlugin plugin) {
         this.plugin = plugin;
     }
@@ -211,6 +207,10 @@ public class CartSpawnManager {
             }
         }
         return null;
+    }
+
+    public SpawnAttachHint peekAttachHint(UUID cartId) {
+        return cartId == null ? null : pendingAttachHints.get(cartId);
     }
 
     public SpawnAttachHint consumeAttachHint(UUID cartId) {
@@ -508,7 +508,7 @@ public class CartSpawnManager {
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             pendingMounts.remove(cart.getUniqueId());
             if (!cart.isValid() || cart.isDead()) {
-                preAuthorizedRiderByCart.remove(cart.getUniqueId());
+                cleanupCartTracking(cart.getUniqueId(), cart);
                 return;
             }
             if (player.isInsideVehicle()) return;
@@ -519,38 +519,55 @@ public class CartSpawnManager {
 
     /** 玩家下車後立即移除礦車（若已無其他乘客） */
     public void despawnWhenEmpty(RideableMinecart cart) {
-        if (cart == null || cart.isDead()) return;
+        if (cart == null) return;
         cancelDespawn(cart.getUniqueId());
+        if (cart.isDead()) {
+            cleanupCartTracking(cart.getUniqueId(), cart);
+            return;
+        }
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (!cart.isValid() || cart.isDead()) {
-                preAuthorizedRiderByCart.remove(cart.getUniqueId());
+                cleanupCartTracking(cart.getUniqueId(), cart);
                 return;
             }
             if (!cart.getPassengers().isEmpty()) return;
-            preAuthorizedRiderByCart.remove(cart.getUniqueId());
-            pendingAttachHints.remove(cart.getUniqueId());
+            cleanupCartTracking(cart.getUniqueId(), cart);
             cart.remove();
         });
     }
 
     /** 無乘客時延遲刪除礦車（預設 1 秒） */
     public void scheduleEmptyDespawn(Minecart cart) {
-        if (cart == null || cart.isDead()) return;
+        if (cart == null) return;
         cancelDespawn(cart.getUniqueId());
+        RideableMinecart rideable = cart instanceof RideableMinecart rc ? rc : null;
+        if (cart.isDead()) {
+            cleanupCartTracking(cart.getUniqueId(), rideable);
+            return;
+        }
         int delay = plugin.getConfigManager().getDespawnDelay();
         int taskId = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             despawnTaskIds.remove(cart.getUniqueId());
             if (!cart.isValid() || cart.isDead()) {
-                preAuthorizedRiderByCart.remove(cart.getUniqueId());
+                cleanupCartTracking(cart.getUniqueId(), rideable);
                 return;
             }
             if (!cart.getPassengers().isEmpty()) return;
             if (!isManagedStationCart(cart)) return;
-            preAuthorizedRiderByCart.remove(cart.getUniqueId());
-            pendingAttachHints.remove(cart.getUniqueId());
+            cleanupCartTracking(cart.getUniqueId(), rideable);
             cart.remove();
         }, delay).getTaskId();
         despawnTaskIds.put(cart.getUniqueId(), taskId);
+    }
+
+    public void cleanupCartTracking(UUID cartId, RideableMinecart cart) {
+        if (cartId != null) {
+            preAuthorizedRiderByCart.remove(cartId);
+            pendingAttachHints.remove(cartId);
+        }
+        if (cart != null) {
+            plugin.activeManagedCarts.remove(cart);
+        }
     }
 
     public void cancelDespawn(UUID cartId) {

@@ -289,7 +289,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    private static boolean isWithinStationSignRange(Location signLoc, Stop stop, double maxDistance) {
+    public static boolean isWithinStationSignRange(Location signLoc, Stop stop, double maxDistance) {
         if (signLoc == null || signLoc.getWorld() == null || stop == null) {
             return false;
         }
@@ -669,7 +669,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 return switch (sub) {
                     case "public" -> filter(List.of("true", "false"), args[3]);
                     case "allow" -> filter(onlinePlayerNames(), args[3]);
-                    case "disallow" -> filter(allowedPlayerNames(args[2]), args[3]);
+                    case "disallow" -> filter(allowedPlayerNames(sender, args[2]), args[3]);
                     case "fare" -> filter(List.of("free", "flat", "per_block"), args[3]);
                     default -> List.of();
                 };
@@ -720,9 +720,12 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
         return names;
     }
 
-    private List<String> allowedPlayerNames(String stopId) {
+    private List<String> allowedPlayerNames(CommandSender sender, String stopId) {
         Stop stop = plugin.getStopManager().getStop(stopId);
         if (stop == null) return List.of();
+        if (sender instanceof Player p && !plugin.getStopManager().canManageStop(p, stop)) {
+            return List.of();
+        }
         List<String> names = new ArrayList<>();
         for (UUID uuid : stop.getAllowedPlayers()) {
             OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);

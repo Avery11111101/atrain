@@ -233,10 +233,21 @@ public final class CinematicTransitTask {
         }
 
         path = RailPathSampler.betweenStops(currentStop, target, plugin.getRouteManager(), direction);
-        if (path.size() < 2) {
-            path = List.of(
-                    currentStop.getRailLocation(direction),
-                    target.getRailLocation(direction));
+        if (path == null || path.size() < 2) {
+            Location fromLoc = currentStop.getRailLocation(direction);
+            Location toLoc = target.getRailLocation(direction);
+            if (fromLoc == null || toLoc == null) {
+                if (plugin.getLogger() != null) {
+                    plugin.getLogger().warning("CinematicTransitTask 無法發車：站點軌道座標無效 ("
+                            + currentStop.getId() + " -> " + target.getId() + ")");
+                }
+                for (Player p : getOnlinePassengers()) {
+                    TextUtil.send(p, "<red>無法發車：起點或終點站軌道座標無效，請聯繫管理員。");
+                }
+                cancel();
+                return;
+            }
+            path = List.of(fromLoc, toLoc);
         }
         totalLength = RailPathSampler.totalLength(path);
 

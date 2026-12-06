@@ -20,6 +20,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -76,7 +77,7 @@ public class WebMapServer {
                 return;
             }
             this.mapTitle = (title == null || title.isBlank()) ? DEFAULT_TITLE : title.trim();
-            String bindHost = (host == null || host.isBlank()) ? "0.0.0.0" : host.trim();
+            String bindHost = (host == null || host.isBlank()) ? "127.0.0.1" : host.trim();
 
             try {
                 InetSocketAddress address = new InetSocketAddress(bindHost, port);
@@ -343,34 +344,59 @@ public class WebMapServer {
         if (plugin == null) {
             return MapSnapshot.empty(snapshotVersion);
         }
+        boolean includePrivateStations = plugin.getConfigManager() != null
+                && plugin.getConfigManager().isWebMapIncludePrivateStations();
+        Collection<Stop> stops = plugin.getStopManager() != null
+                ? plugin.getStopManager().getAllStops()
+                : Collections.emptyList();
+        Collection<Line> allLines = plugin.getLineManager() != null
+                ? plugin.getLineManager().getAllLines()
+                : Collections.emptyList();
+        SvgMapGenerator.RouteLookup routeLookup = plugin.getRouteManager() != null
+                ? plugin.getRouteManager()::getRoute
+                : null;
+        return buildSnapshot(stops, allLines, routeLookup, snapshotVersion, includePrivateStations);
+    }
+
+    static MapSnapshot buildSnapshot(
+            Collection<Stop> stops,
+            Collection<Line> allLines,
+            SvgMapGenerator.RouteLookup routeLookup,
+            long snapshotVersion,
+            boolean includePrivateStations
+    ) {
         List<StationNode> nodes = new ArrayList<>();
-        if (plugin.getStopManager() != null) {
-            for (Stop src : plugin.getStopManager().getAllStops()) {
+        Set<String> visibleStopIds = new LinkedHashSet<>();
+        if (stops != null) {
+            for (Stop src : stops) {
                 if (src == null || src.getId() == null) continue;
+                if (!includePrivateStations && !src.isPublicAccess()) continue;
                 StationCoord coord = resolveCoord(src);
                 if (coord == null) continue;
                 Stop copy = copyStop(src);
                 nodes.add(new StationNode(copy, coord.world(), coord.x(), coord.y(), coord.z()));
+                visibleStopIds.add(copy.getId());
             }
         }
 
         List<Line> lines = new ArrayList<>();
         Map<String, List<RoutePoint>> routes = new HashMap<>();
-        if (plugin.getLineManager() != null) {
-            for (Line srcLine : plugin.getLineManager().getAllLines()) {
+        if (allLines != null) {
+            for (Line srcLine : allLines) {
                 if (srcLine == null || srcLine.getId() == null) continue;
                 Line copyLine = copyLine(srcLine);
                 lines.add(copyLine);
 
-                if (plugin.getRouteManager() != null) {
+                if (routeLookup != null) {
                     int segCount = copyLine.getSegmentCount();
                     for (int i = 0; i < segCount; i++) {
                         String fromId = copyLine.getSegmentFromStopId(i, TravelDirection.FORWARD);
                         String toId = copyLine.getSegmentToStopId(i, TravelDirection.FORWARD);
                         if (fromId == null || toId == null) continue;
+                        if (!visibleStopIds.contains(fromId) || !visibleStopIds.contains(toId)) continue;
                         String key = MapSnapshot.routeKey(fromId, toId);
                         if (!routes.containsKey(key)) {
-                            List<RoutePoint> pts = plugin.getRouteManager().getRoute(fromId, toId);
+                            List<RoutePoint> pts = routeLookup.getRoute(fromId, toId);
                             if (pts != null && !pts.isEmpty()) {
                                 routes.put(key, List.copyOf(pts));
                             }
@@ -380,6 +406,17 @@ public class WebMapServer {
             }
         }
         return new MapSnapshot(snapshotVersion, List.copyOf(nodes), List.copyOf(lines), Map.copyOf(routes), false);
+    }
+
+    void preloadSnapshotForTest(
+            Collection<Stop> stops,
+            Collection<Line> allLines,
+            SvgMapGenerator.RouteLookup routeLookup,
+            boolean includePrivateStations
+    ) {
+        long currentVersion = version.get();
+        this.cachedSnapshot = buildSnapshot(stops, allLines, routeLookup, currentVersion, includePrivateStations);
+        this.cachedBundle = null;
     }
 
     private static StationCoord resolveCoord(Stop stop) {
@@ -842,7 +879,7 @@ public class WebMapServer {
 
     private record CachedBundle(long version, String svg, String stationsJson) {}
 
-    private record MapSnapshot(
+    record MapSnapshot(
             long version,
             List<StationNode> nodes,
             List<Line> lines,

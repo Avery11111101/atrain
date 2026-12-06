@@ -133,9 +133,12 @@ public class ConfigManager {
     }
 
     public boolean isWebMapEnabled() { return config.getBoolean("web-map.enabled", true); }
-    public String getWebMapHost() { return config.getString("web-map.host", "0.0.0.0"); }
+    public String getWebMapHost() { return config.getString("web-map.host", "127.0.0.1"); }
     public int getWebMapPort() { return config.getInt("web-map.port", 8765); }
     public String getWebMapTitle() { return config.getString("web-map.title", "Atrain 鐵路路線圖"); }
+    public boolean isWebMapIncludePrivateStations() {
+        return config.getBoolean("web-map.include-private-stations", false);
+    }
 
     public boolean isEconomyEnabled() { return config.getBoolean("economy.enabled", true); }
     public boolean isEconomyPayStationOwner() { return config.getBoolean("economy.pay-station-owner", true); }

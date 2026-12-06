@@ -6,6 +6,7 @@ import com.avery.atrain.manager.CartSpawnManager;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.train.TrainTaskRegistry;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.event.EventHandler;
@@ -46,7 +47,17 @@ public class EmptyCartListener implements Listener {
         if (!isRecordingCart
                 && !spawnManager.consumePreAuthorizedRider(rideable.getUniqueId(), player.getUniqueId())) {
             Stop stop = plugin.getStopManager().getStopAtRail(rideable.getLocation());
-            if (stop != null && !spawnManager.verifyAndChargeBoarding(player, stop, rideable.getLocation())) {
+            Location platformLoc = rideable.getLocation();
+            if (stop == null) {
+                CartSpawnManager.SpawnAttachHint hint = spawnManager.peekAttachHint(rideable.getUniqueId());
+                if (hint != null) {
+                    stop = plugin.getStopManager().getStop(hint.stopId());
+                    if (hint.platformLoc() != null) {
+                        platformLoc = hint.platformLoc();
+                    }
+                }
+            }
+            if (stop != null && !spawnManager.verifyAndChargeBoarding(player, stop, platformLoc)) {
                 event.setCancelled(true);
                 return;
             }
