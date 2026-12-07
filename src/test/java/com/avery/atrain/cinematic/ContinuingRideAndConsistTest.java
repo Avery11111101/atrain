@@ -592,8 +592,8 @@ public class ContinuingRideAndConsistTest {
         assertEquals(-10.0f, cartState.lastTeleportLoc.getPitch(), 1e-4f);
         assertNotNull(cartState.lastTeleportFlags);
         assertEquals(TeleportFlag.EntityState.RETAIN_PASSENGERS, cartState.lastTeleportFlags[0]);
-        assertEquals(0.0, cartState.velocity.getY(), 1e-6, "平軌導引不應產生 Y 軸上下抖動");
-        assertTrue(cartState.velocity.getX() >= 0.0, "正向發車不應出現負向倒車速度");
+        assertEquals(0.0, cartState.velocity.lengthSquared(), 1e-6, "導引期間應歸零原版物理速度避免前後回彈");
+        assertEquals(0.0, cartState.maxSpeed, 1e-6, "導引期間應鎖定原版物理 maxSpeed 為 0");
 
         // 2. 模擬進站前彎道微偏（< 1.2 格），仍應精準傳送修正，不會因低於門檻而卡在彎道
         cartState.lastTeleportLoc = null;

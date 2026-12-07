@@ -346,25 +346,11 @@ public final class CinematicTransitTask {
         lastDwellCarCount = -1;
         phase = Phase.MOVING;
 
-        double peakSpeed = moveTicks > 0 ? (1.35 * totalLength / moveTicks) : 1.0;
-        double maxSpeed = Math.max(2.0, Math.max(line.getMaxSpeed() * 2.5, peakSpeed * 1.5));
         for (CarEntry entry : cars) {
             RideableMinecart c = entry.cart;
             if (c == null || !c.isValid() || c.isDead()) continue;
-            configureGuidedPhysics(c, maxSpeed);
-            Location initPos = c.getLocation();
-            Location snappedInit = RailPathSampler.snapToRailHeight(initPos);
-            if (snappedInit != null && Math.abs(snappedInit.getY() - initPos.getY()) > 1e-4) {
-                entry.lastPos = snappedInit;
-            } else if (!path.isEmpty() && path.get(0) != null
-                    && Objects.equals(path.get(0).getWorld(), initPos.getWorld())
-                    && Math.abs(path.get(0).getY() - initPos.getY()) <= 0.1) {
-                Location aligned = initPos.clone();
-                aligned.setY(path.get(0).getY());
-                entry.lastPos = aligned;
-            } else {
-                entry.lastPos = initPos;
-            }
+            configureGuidedPhysics(c, 0);
+            entry.lastPos = c.getLocation();
         }
 
         notifyAllPassengers("cinematic.departing", Map.of(
@@ -390,8 +376,6 @@ public final class CinematicTransitTask {
         double progress = Math.min(1.0, moveElapsed / (double) moveTicks);
         double headDist = totalLength * RailPathSampler.smoothTransit(progress);
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
-        Location headPos = null;
-
         for (int i = 0; i < cars.size(); i++) {
             CarEntry entry = cars.get(i);
             RideableMinecart c = entry.cart;
@@ -400,24 +384,17 @@ public final class CinematicTransitTask {
             double carDist = headDist - i * carSpacing;
             Location target = sampleCarLocation(carDist);
             if (target != null) {
-                if (i == 0) {
-                    headPos = target;
-                }
                 Location curPos = c.getLocation();
-                Vector expectedStep = (entry.lastPos != null && entry.lastPos.getWorld() != null
-                        && entry.lastPos.getWorld().equals(target.getWorld()))
-                        ? target.toVector().subtract(entry.lastPos.toVector())
-                        : new Vector(0, 0, 0);
 
-                // 每 tick 以 RETAIN_PASSENGERS 精準導引至目標軌道座標，保留原車朝向避免乘客視角旋轉，
-                // 並以 expectedStep 供客戶端渲染補幀，徹底消除物理追蹤偏差與進站彎道卡頓
+                // 每 tick 僅以 RETAIN_PASSENGERS 精準導引至目標軌道座標，保留原車朝向避免乘客視角旋轉，
+                // 並將原版物理速度歸零，避免伺服器原版礦車物理於 tick 內二次位移造成多人編組前後回彈
                 Location tpLoc = target.clone();
                 tpLoc.setYaw(curPos.getYaw());
                 tpLoc.setPitch(curPos.getPitch());
                 teleportRetainingPassengers(c, tpLoc);
 
-                c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
-                c.setVelocity(expectedStep);
+                c.setMaxSpeed(0);
+                c.setVelocity(new Vector(0, 0, 0));
                 entry.lastPos = target;
             }
         }
@@ -623,6 +600,7 @@ public final class CinematicTransitTask {
         c.setSilent(true);
         c.setDerailedVelocityMod(new Vector(1, 1, 1));
         c.setFlyingVelocityMod(new Vector(1, 1, 1));
+        c.setVelocity(new Vector(0, 0, 0));
         c.setMaxSpeed(maxSpeed);
     }
 
