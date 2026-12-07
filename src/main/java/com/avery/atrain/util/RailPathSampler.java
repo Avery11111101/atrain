@@ -101,12 +101,20 @@ public final class RailPathSampler {
         Set<String> visited = new HashSet<>();
         String startKey = RailUtil.blockKey(currentRail);
         if (startKey != null) visited.add(startKey);
+        for (int i = path.size() - 2; i >= Math.max(0, path.size() - 12); i--) {
+            Location prevLoc = path.get(i);
+            Block prevRail = RailUtil.findRailBlock(prevLoc);
+            if (prevRail != null) {
+                String prevKey = RailUtil.blockKey(prevRail);
+                if (prevKey != null) visited.add(prevKey);
+            }
+        }
 
         boolean enteredPlatform = targetStop.containsRail(end);
         int lastPlatformSize = enteredPlatform ? extended.size() : -1;
 
-        for (int step = 0; step < 16; step++) {
-            Block nextRail = RailUtil.walkNextRail(currentRail, dir);
+        for (int step = 0; step < 64; step++) {
+            Block nextRail = findNextPlatformRail(currentRail, dir, targetStop, visited);
             if (nextRail == null) break;
             if (!world.isChunkLoaded(nextRail.getX() >> 4, nextRail.getZ() >> 4)) break;
             String nextKey = RailUtil.blockKey(nextRail);
@@ -115,7 +123,7 @@ public final class RailPathSampler {
             Location nextLoc = RailUtil.cartPositionOnRail(nextRail);
             boolean onPlatform = targetStop.containsRail(nextLoc);
             if (!onPlatform) {
-                if (enteredPlatform || step >= 2) break;
+                if (enteredPlatform || step >= 6) break;
             } else {
                 enteredPlatform = true;
             }
@@ -151,6 +159,62 @@ public final class RailPathSampler {
             return path;
         }
         return densifyAndSnap(extended);
+    }
+
+    /**
+     * 沿目前軌道尋找下一格前進軌道（支援進站 90 度彎道與上下坡，並優先進入目標站點金磚月台）。
+     */
+    private static Block findNextPlatformRail(Block current, Vector dir, Stop targetStop, Set<String> visited) {
+        if (current == null || current.getWorld() == null) return null;
+        World world = current.getWorld();
+        Location curLoc = RailUtil.cartPositionOnRail(current);
+        List<Vector> connectedDirs = RailUtil.getRailDirections(curLoc);
+        boolean enforceConnected = connectedDirs != null && !connectedDirs.isEmpty();
+
+        Block best = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    if (dx != 0 && dz != 0) continue;
+                    if (dx == 0 && dz == 0) continue;
+                    int nx = current.getX() + dx;
+                    int nz = current.getZ() + dz;
+                    if (!world.isChunkLoaded(nx >> 4, nz >> 4)) continue;
+                    Block candidate = world.getBlockAt(nx, current.getY() + dy, nz);
+                    if (!RailUtil.isRailMaterial(candidate.getType())) continue;
+
+                    String key = RailUtil.blockKey(candidate);
+                    if (key == null || visited.contains(key)) continue;
+
+                    boolean matchesShape = false;
+                    if (enforceConnected) {
+                        for (Vector cDir : connectedDirs) {
+                            if (Math.round(cDir.getX()) == dx && Math.round(cDir.getZ()) == dz) {
+                                matchesShape = true;
+                                break;
+                            }
+                        }
+                        if (!matchesShape) continue;
+                    }
+
+                    Vector stepHoriz = new Vector(dx, 0, dz).normalize();
+                    double dot = dir != null && dir.lengthSquared() > 1e-4 ? stepHoriz.dot(dir) : 0.0;
+                    if (!enforceConnected && dot < -0.5) continue;
+
+                    Location candLoc = RailUtil.cartPositionOnRail(candidate);
+                    boolean onPlatform = targetStop.containsRail(candLoc);
+                    double score = (onPlatform ? 1000.0 : 0.0) + (matchesShape ? 100.0 : 0.0) + dot;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = candidate;
+                    }
+                }
+            }
+        }
+        return best;
     }
 
     /**

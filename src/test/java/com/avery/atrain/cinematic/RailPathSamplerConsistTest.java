@@ -1,14 +1,22 @@
 package com.avery.atrain.cinematic;
 
+import com.avery.atrain.model.Stop;
 import com.avery.atrain.util.RailPathSampler;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Rail;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -148,5 +156,108 @@ public class RailPathSamplerConsistTest {
                         "第 " + (i + 1) + " 與第 " + (j + 1) + " 節車廂不得重疊");
             }
         }
+    }
+
+    @Test
+    @DisplayName("測試進站前 90 度彎道可延伸至長月台最後一格金磚最前端")
+    void testExtendToPlatformEndFollowsCurveToFrontmostGoldBlock() {
+        Map<String, Material> types = new HashMap<>();
+        Map<String, Rail.Shape> shapes = new HashMap<>();
+        World[] worldRef = new World[1];
+
+        class Helper {
+            String key(int x, int y, int z) {
+                return x + "," + y + "," + z;
+            }
+
+            void putRail(int x, int y, int z, Material mat, Rail.Shape shape) {
+                String k = key(x, y, z);
+                types.put(k, mat);
+                shapes.put(k, shape);
+            }
+
+            Block blockAt(int x, int y, int z) {
+                String k = key(x, y, z);
+                Material mat = types.getOrDefault(k, Material.AIR);
+                Rail.Shape shape = shapes.get(k);
+                BlockData data = shape == null ? null : (BlockData) Proxy.newProxyInstance(
+                        Rail.class.getClassLoader(),
+                        new Class<?>[]{Rail.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getShape" -> shape;
+                            case "getMaterial" -> mat;
+                            default -> throw new UnsupportedOperationException("Unstubbed Rail method: " + method.getName());
+                        });
+                return (Block) Proxy.newProxyInstance(
+                        Block.class.getClassLoader(),
+                        new Class<?>[]{Block.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getX" -> x;
+                            case "getY" -> y;
+                            case "getZ" -> z;
+                            case "getWorld" -> worldRef[0];
+                            case "getType" -> mat;
+                            case "getBlockData" -> data;
+                            case "getRelative" -> {
+                                if (args.length == 1 && args[0] instanceof BlockFace face) {
+                                    yield blockAt(x + face.getModX(), y + face.getModY(), z + face.getModZ());
+                                }
+                                yield blockAt(x + ((Number) args[0]).intValue(), y + ((Number) args[1]).intValue(), z + ((Number) args[2]).intValue());
+                            }
+                            case "equals" -> {
+                                if (!(args[0] instanceof Block other)) yield false;
+                                yield other.getX() == x && other.getY() == y && other.getZ() == z;
+                            }
+                            case "hashCode" -> k.hashCode();
+                            default -> throw new UnsupportedOperationException("Unstubbed Block method: " + method.getName());
+                        });
+            }
+        }
+        Helper h = new Helper();
+        worldRef[0] = (World) Proxy.newProxyInstance(
+                World.class.getClassLoader(),
+                new Class<?>[]{World.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getName" -> "curve_platform";
+                    case "isChunkLoaded" -> true;
+                    case "getBlockAt" -> {
+                        if (args.length == 3) {
+                            yield h.blockAt(((Number) args[0]).intValue(), ((Number) args[1]).intValue(), ((Number) args[2]).intValue());
+                        }
+                        Location loc = (Location) args[0];
+                        yield h.blockAt(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
+                    }
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> throw new UnsupportedOperationException("Unstubbed World method: " + method.getName());
+                });
+        World world = worldRef[0];
+
+        // 進站路徑從 +Z 往 -Z 行駛，於 (0, 64, 0) 進行 90 度彎道轉向 +X 進入 20 格金磚月台
+        h.putRail(0, 64, 2, Material.POWERED_RAIL, Rail.Shape.NORTH_SOUTH);
+        h.putRail(0, 64, 1, Material.POWERED_RAIL, Rail.Shape.NORTH_SOUTH);
+        h.putRail(0, 64, 0, Material.RAIL, Rail.Shape.SOUTH_EAST);
+        Stop stop = new Stop("test_stop", "Test Stop", "curve_platform");
+        for (int x = 1; x <= 20; x++) {
+            h.putRail(x, 64, 0, Material.POWERED_RAIL, Rail.Shape.EAST_WEST);
+            stop.addGoldBlock(x, 63, 0);
+        }
+
+        List<Location> approachPath = List.of(
+                new Location(world, 0.5, 64.0, 2.5),
+                new Location(world, 0.5, 64.0, 1.5),
+                new Location(world, 0.5, 64.0, 0.5)
+        );
+        List<Location> extended = RailPathSampler.extendToPlatformEnd(approachPath, stop);
+        assertNotNull(extended);
+        Location headEnd = extended.get(extended.size() - 1);
+        assertTrue(headEnd.getX() >= 20.8, "頭車應延伸至最後一格金磚前緣 (>=20.8)，實際為 " + headEnd.getX());
+        assertEquals(0.5, headEnd.getZ(), 0.05);
+        assertTrue(stop.containsRail(headEnd), "頭車停靠終點必須仍在月台金磚範圍內");
+
+        double total = RailPathSampler.totalLength(extended);
+        Location trailingCar = RailPathSampler.sampleAtDistance(extended, total - 1.4);
+        assertNotNull(trailingCar);
+        assertTrue(stop.containsRail(trailingCar), "第二節車廂應接續停在月台金磚內");
     }
 }
