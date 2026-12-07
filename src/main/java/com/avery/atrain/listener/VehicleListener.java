@@ -32,6 +32,11 @@ public class VehicleListener implements Listener {
     public void onVehicleEntityCollision(VehicleEntityCollisionEvent event) {
         if (!(event.getVehicle() instanceof RideableMinecart cart)) return;
         if (!plugin.isManagedCart(cart)) return;
+        var cinematicMgr = plugin.getCinematicTransitManager();
+        if (cinematicMgr != null && cinematicMgr.getTaskByCart(cart.getUniqueId()) != null) {
+            event.setCancelled(true);
+            return;
+        }
         if (isSameTrainGroup(cart, event.getEntity())) {
             event.setCancelled(true);
         }

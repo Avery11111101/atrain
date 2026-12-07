@@ -44,10 +44,10 @@ settings:
   default_segment_seconds: 30
   # 站點導引：行駛時播放礦車移動音效（true = 模擬原版礦車行駛聲）
   cinematic_sound: true
-  # 站點導引：移動音效音量（0.0 ~ 1.0；過高會與原版礦車聲疊加顯得吵雜）
-  cinematic_sound_volume: 0.06
-  # 站點導引：移動音效觸發間隔（tick，20 = 1 秒；建議 >= 25 避免同音軌疊加爆音）
-  cinematic_sound_interval_ticks: 30
+  # 站點導引：移動音效音量（0.0 ~ 1.0）
+  cinematic_sound_volume: 0.25
+  # 站點導引：移動音效觸發間隔（tick，20 = 1 秒；預設 12 讓音效連貫銜接）
+  cinematic_sound_interval_ticks: 12
   # 站點導引：於動作列（ActionBar）顯示到站倒數秒數（不刷頻聊天室，預設開啟）
   cinematic_countdown: true
   # 建議連結節數（參考值；實際相連車廂仍會整列連動，不會硬性拆列）

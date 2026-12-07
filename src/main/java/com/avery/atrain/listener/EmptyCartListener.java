@@ -110,6 +110,17 @@ public class EmptyCartListener implements Listener {
         }
 
         spawnManager.cancelDespawn(rideable.getUniqueId());
+        var returnMgr = plugin.getMidRideReturnManager();
+        if (returnMgr != null) {
+            returnMgr.clearPending(player.getUniqueId());
+            Stop enterStop = plugin.getStopManager().getStopAtRail(rideable.getLocation());
+            if (enterStop != null) {
+                var enterDir = enterStop.isOnReturnPlatformOnly(rideable.getLocation())
+                        ? com.avery.atrain.model.TravelDirection.REVERSE
+                        : com.avery.atrain.model.TravelDirection.FORWARD;
+                returnMgr.recordLastStop(player.getUniqueId(), enterStop, enterDir);
+            }
+        }
 
         // 避免重複賦予 Grim Anticheat 豁免權限（但不可提前 return 中斷發車流程）
         if (!grimExemptions.containsKey(player.getUniqueId())) {
@@ -161,6 +172,14 @@ public class EmptyCartListener implements Listener {
 
         CinematicTransitManager cinematic = plugin.getCinematicTransitManager();
         if (cinematic != null && cinematic.isManaged(cart)) {
+            CinematicTransitTask activeTask = cinematic.getTaskByCart(cart.getUniqueId());
+            Stop lastStop = (activeTask != null && activeTask.getPhase() == CinematicTransitTask.Phase.MOVING)
+                    ? activeTask.getCurrentStop()
+                    : null;
+            com.avery.atrain.model.TravelDirection lastDir = activeTask != null
+                    ? activeTask.getDirection()
+                    : com.avery.atrain.model.TravelDirection.FORWARD;
+            Location exitCartLoc = cart.getLocation();
             player.stopSound(org.bukkit.Sound.ENTITY_MINECART_RIDING, org.bukkit.SoundCategory.NEUTRAL);
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (cinematic.isManaged(cart)) {
@@ -169,12 +188,29 @@ public class EmptyCartListener implements Listener {
                     TrainTaskRegistry.cancel(cart);
                     plugin.getCartSpawnManager().despawnWhenEmpty(cart);
                 }
+                var returnMgr = plugin.getMidRideReturnManager();
+                if (returnMgr != null && lastStop != null) {
+                    returnMgr.offerReturnIfMidRide(player, lastStop, lastDir, exitCartLoc);
+                }
             });
             return;
         }
 
         UUID cartId = cart.getUniqueId();
-        Bukkit.getScheduler().runTask(plugin, () -> handleNonCinematicExit(cart, cartId));
+        Location exitCartLoc = cart.getLocation();
+        var trainTask = TrainTaskRegistry.get(cart);
+        Stop nonCinematicLastStop = (trainTask != null && trainTask.getSession() != null)
+                ? plugin.getStopManager().getStop(trainTask.getSession().getCurrentStopId())
+                : null;
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            handleNonCinematicExit(cart, cartId);
+            var returnMgr = plugin.getMidRideReturnManager();
+            if (returnMgr != null) {
+                var rec = returnMgr.getLastStopRecord(player.getUniqueId());
+                var dir = rec != null ? rec.direction() : com.avery.atrain.model.TravelDirection.FORWARD;
+                returnMgr.offerReturnIfMidRide(player, nonCinematicLastStop, dir, exitCartLoc);
+            }
+        });
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

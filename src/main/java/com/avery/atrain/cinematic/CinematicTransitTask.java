@@ -309,6 +309,12 @@ public final class CinematicTransitTask {
                 return;
             }
             path = List.of(fromLoc, toLoc);
+        } else {
+            path = RailPathSampler.extendToPlatformEnd(path, target);
+            RideableMinecart headCart = getHeadCart();
+            if (headCart != null && headCart.isValid() && !headCart.isDead()) {
+                path = RailPathSampler.alignPathStart(path, headCart.getLocation(), currentStop);
+            }
         }
         totalLength = RailPathSampler.totalLength(path);
 
@@ -317,6 +323,7 @@ public final class CinematicTransitTask {
             cancelAndDespawnCars();
             return;
         }
+        recordPassengersLastStop(currentStop);
 
         int defaultSec = plugin.getConfigManager().getDefaultSegmentSeconds();
         int seconds = currentStop.getTravelSecondsToNext(lineId, -1);
@@ -365,9 +372,7 @@ public final class CinematicTransitTask {
 
         moveElapsed++;
         double progress = Math.min(1.0, moveElapsed / (double) moveTicks);
-        double nextProgress = Math.min(1.0, (moveElapsed + 1) / (double) moveTicks);
         double headDist = totalLength * RailPathSampler.smoothTransit(progress);
-        double nextHeadDist = totalLength * RailPathSampler.smoothTransit(nextProgress);
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
         Location headPos = null;
 
@@ -382,36 +387,16 @@ public final class CinematicTransitTask {
                 if (i == 0) {
                     headPos = target;
                 }
-                Location nextTarget = sampleCarLocation(nextHeadDist - i * carSpacing);
-                Vector expectedStep = (nextTarget != null && target.getWorld() != null
-                        && target.getWorld().equals(nextTarget.getWorld()))
-                        ? nextTarget.toVector().subtract(target.toVector())
-                        : new Vector(0, 0, 0);
-
-                Location curPos = c.getLocation();
-                if (curPos.getWorld() == null || !curPos.getWorld().equals(target.getWorld())
-                        || curPos.distanceSquared(target) > 0.36) {
-                    Location tpLoc = target.clone();
-                    tpLoc.setYaw(curPos.getYaw());
-                    tpLoc.setPitch(curPos.getPitch());
-                    c.teleport(tpLoc);
-                    c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
-                    c.setVelocity(expectedStep);
-                } else {
-                    Vector delta = target.toVector().subtract(curPos.toVector());
-                    if (expectedStep.lengthSquared() > 1e-8 && delta.dot(expectedStep) <= 0) {
-                        Location snapLoc = target.clone();
-                        snapLoc.setYaw(curPos.getYaw());
-                        snapLoc.setPitch(curPos.getPitch());
-                        c.teleport(snapLoc);
-                        c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
-                        c.setVelocity(expectedStep);
-                    } else {
-                        double speed = delta.length();
-                        c.setMaxSpeed(Math.max(2.0, speed * 1.5 + 0.5));
-                        c.setVelocity(delta);
-                    }
+                if (entry.lastPos != null && entry.lastPos.getWorld() != null
+                        && entry.lastPos.getWorld().equals(target.getWorld())) {
+                    Vector vel = target.toVector().subtract(entry.lastPos.toVector());
+                    c.setVelocity(vel);
                 }
+                Location curPos = c.getLocation();
+                Location tpLoc = target.clone();
+                tpLoc.setYaw(curPos.getYaw());
+                tpLoc.setPitch(curPos.getPitch());
+                c.teleport(tpLoc);
                 entry.lastPos = target;
             }
         }
@@ -539,13 +524,14 @@ public final class CinematicTransitTask {
             return;
         }
         Location end = target.getRailLocation(direction);
+        Location pathEnd = RailPathSampler.sampleAtDistance(path, totalLength);
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
         for (int i = 0; i < cars.size(); i++) {
             CarEntry entry = cars.get(i);
             RideableMinecart c = entry.cart;
             if (c == null || !c.isValid() || c.isDead()) continue;
             Location stopLoc = (i == 0)
-                    ? (end != null ? end : RailPathSampler.sampleAtDistance(path, totalLength))
+                    ? (pathEnd != null ? pathEnd : end)
                     : sampleCarLocation(totalLength - i * carSpacing);
             if (stopLoc == null) stopLoc = end;
             if (stopLoc != null) {
@@ -559,6 +545,7 @@ public final class CinematicTransitTask {
         freezeAll();
         currentStop = target;
         paidPassengersAtCurrentStop.clear();
+        recordPassengersLastStop(target);
         notifyAllPassengers("cinematic.arrived", Map.of("stop", target.getDisplayName()));
 
         if (plugin.getActiveNavigationManager() != null) {
@@ -573,6 +560,15 @@ public final class CinematicTransitTask {
             beginDwell();
         } else {
             cancelAndDespawnCars();
+        }
+    }
+
+    private void recordPassengersLastStop(Stop stop) {
+        if (stop == null) return;
+        var returnMgr = plugin.getMidRideReturnManager();
+        if (returnMgr == null) return;
+        for (Player p : getOnlinePassengers()) {
+            returnMgr.recordLastStop(p.getUniqueId(), stop, direction);
         }
     }
 

@@ -130,6 +130,7 @@ public final class RailUtil {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     if (dx != 0 && dz != 0) continue;
+                    if (!current.getWorld().isChunkLoaded((current.getX() + dx) >> 4, (current.getZ() + dz) >> 4)) continue;
                     Block rel = current.getRelative(dx, dy, dz);
                     Block rail = railAtColumn(rel);
                     if (rail == null || rail.equals(current)) continue;

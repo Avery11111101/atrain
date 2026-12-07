@@ -85,6 +85,16 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             case "line" -> handleLineCommand(sender, args, lang);
             case "version" -> plugin.getUpdateService().displayVersionInfo(sender);
             case "update" -> handleUpdateCommand(sender, args);
+            case "returnlast" -> {
+                if (!(sender instanceof Player p)) {
+                    sender.sendMessage(TextUtil.colorize(lang.getRaw(lang.getDefaultLanguage(), "error.players_only")));
+                    return true;
+                }
+                if (plugin.getMidRideReturnManager() != null) {
+                    boolean cancel = args.length >= 2 && "cancel".equalsIgnoreCase(args[1]);
+                    plugin.getMidRideReturnManager().handleReturnCommand(p, cancel);
+                }
+            }
             case "help" -> sendHelp(sender);
             default -> sendLang(sender, lang, "command.unknown");
         }

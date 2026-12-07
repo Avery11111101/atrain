@@ -32,6 +32,9 @@ public class PlayerQuitListener implements Listener {
         plugin.getChatInputManager().clear(player);
         plugin.getBindPlatformManager().clear(player);
         plugin.getCartSpawnManager().clearCooldown(player);
+        if (plugin.getMidRideReturnManager() != null) {
+            plugin.getMidRideReturnManager().clearPlayer(player.getUniqueId());
+        }
         SpeedBlockInteract.clear(player.getUniqueId());
         if (plugin.getActiveNavigationManager() != null) {
             plugin.getActiveNavigationManager().removeSession(player.getUniqueId());

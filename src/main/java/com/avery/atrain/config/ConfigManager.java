@@ -87,12 +87,12 @@ public class ConfigManager {
     public int getDefaultSegmentSeconds() { return Math.max(5, config.getInt("settings.default_segment_seconds", 30)); }
     public boolean isCinematicSoundEnabled() { return config.getBoolean("settings.cinematic_sound", true); }
     public float getCinematicSoundVolume() {
-        double v = config.getDouble("settings.cinematic_sound_volume", 0.06);
-        if (!Double.isFinite(v)) return 0.06f;
+        double v = config.getDouble("settings.cinematic_sound_volume", 0.25);
+        if (!Double.isFinite(v)) return 0.25f;
         return (float) Math.max(0.0, Math.min(1.0, v));
     }
     public int getCinematicSoundIntervalTicks() {
-        return Math.max(10, config.getInt("settings.cinematic_sound_interval_ticks", 30));
+        return Math.max(4, config.getInt("settings.cinematic_sound_interval_ticks", 12));
     }
     public boolean isCinematicCountdownEnabled() { return config.getBoolean("settings.cinematic_countdown", true); }
     public void setCinematicCountdownEnabled(boolean enabled) {

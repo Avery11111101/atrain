@@ -62,6 +62,7 @@ public final class AtrainPlugin extends JavaPlugin {
     private SpeedBlockManager speedBlockManager;
     private ChatInputManager chatInputManager;
     private BindPlatformManager bindPlatformManager;
+    private com.avery.atrain.manager.MidRideReturnManager midRideReturnManager;
     private GuiManager guiManager;
     private StationAutoStopListener stationAutoStopListener;
     private StationDisplayListener stationDisplayListener;
@@ -106,6 +107,7 @@ public final class AtrainPlugin extends JavaPlugin {
         speedBlockManager = new SpeedBlockManager(this);
         chatInputManager = new ChatInputManager();
         bindPlatformManager = new BindPlatformManager();
+        midRideReturnManager = new com.avery.atrain.manager.MidRideReturnManager(this);
         guiManager = new GuiManager(this);
         stationAutoStopListener = new StationAutoStopListener(this);
         routePlannerService = new com.avery.atrain.service.RoutePlannerService(this);
@@ -347,6 +349,7 @@ public final class AtrainPlugin extends JavaPlugin {
     public SpeedBlockManager getSpeedBlockManager() { return speedBlockManager; }
     public ChatInputManager getChatInputManager() { return chatInputManager; }
     public BindPlatformManager getBindPlatformManager() { return bindPlatformManager; }
+    public com.avery.atrain.manager.MidRideReturnManager getMidRideReturnManager() { return midRideReturnManager; }
     public GuiManager getGuiManager() { return guiManager; }
     public StationAutoStopListener getStationAutoStopListener() { return stationAutoStopListener; }
     public TrainController getTrainController() { return trainController; }

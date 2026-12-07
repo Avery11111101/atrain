@@ -58,6 +58,115 @@ public final class RailPathSampler {
         return densifyAndSnap(raw);
     }
 
+    /**
+     * 沿進站方向將路徑終點延伸至目標站點金塊的最前端，讓多節車廂編組停靠時能盡可能全部落在月台金塊內。
+     */
+    public static List<Location> extendToPlatformEnd(List<Location> path, Stop targetStop) {
+        if (path == null || path.size() < 2 || targetStop == null) {
+            return path;
+        }
+        Location end = path.get(path.size() - 1);
+        if (end == null || end.getWorld() == null) {
+            return path;
+        }
+        World world = end.getWorld();
+        if (!world.isChunkLoaded(end.getBlockX() >> 4, end.getBlockZ() >> 4)) {
+            return path;
+        }
+        Vector dir = null;
+        for (int i = path.size() - 2; i >= 0; i--) {
+            Location prev = path.get(i);
+            if (prev != null && Objects.equals(prev.getWorld(), world)) {
+                Vector diff = end.toVector().subtract(prev.toVector());
+                diff.setY(0);
+                if (diff.lengthSquared() > 1e-4) {
+                    dir = diff.normalize();
+                    break;
+                }
+            }
+        }
+        if (dir == null) {
+            return path;
+        }
+
+        Block currentRail = RailUtil.findNearestRailBlock(end, 2);
+        if (currentRail == null) {
+            return path;
+        }
+
+        List<Location> extended = new ArrayList<>(path);
+        Set<String> visited = new HashSet<>();
+        String startKey = RailUtil.blockKey(currentRail);
+        if (startKey != null) visited.add(startKey);
+
+        for (int step = 0; step < 16; step++) {
+            Block nextRail = RailUtil.walkNextRail(currentRail, dir);
+            if (nextRail == null) break;
+            if (!world.isChunkLoaded(nextRail.getX() >> 4, nextRail.getZ() >> 4)) break;
+            String nextKey = RailUtil.blockKey(nextRail);
+            if (nextKey == null || !visited.add(nextKey)) break;
+
+            Location nextLoc = RailUtil.cartPositionOnRail(nextRail);
+            if (!targetStop.containsRail(nextLoc)) break;
+
+            Location curLoc = RailUtil.cartPositionOnRail(currentRail);
+            Vector stepDir = nextLoc.toVector().subtract(curLoc.toVector());
+            stepDir.setY(0);
+            if (stepDir.lengthSquared() > 1e-4) {
+                dir = stepDir.normalize();
+            }
+            extended.add(nextLoc);
+            currentRail = nextRail;
+        }
+
+        if (extended.size() == path.size()) {
+            return path;
+        }
+        return densifyAndSnap(extended);
+    }
+
+    /**
+     * 若頭車實際停靠位置因延伸停靠而位於目前站點金塊的更前方，則從實際頭車位置銜接路徑，避免發車第一 tick 往回瞬移。
+     */
+    public static List<Location> alignPathStart(List<Location> path, Location actualHeadLoc, Stop currentStop) {
+        if (path == null || path.size() < 2 || actualHeadLoc == null || actualHeadLoc.getWorld() == null) {
+            return path;
+        }
+        if (currentStop != null && !currentStop.containsRail(actualHeadLoc)) {
+            return path;
+        }
+        Location p0 = path.get(0);
+        if (p0 == null || !Objects.equals(p0.getWorld(), actualHeadLoc.getWorld())) {
+            return path;
+        }
+        if (p0.distanceSquared(actualHeadLoc) < 0.04) {
+            return path;
+        }
+
+        int nearestIdx = 0;
+        double bestDistSq = Double.MAX_VALUE;
+        for (int i = 0; i < path.size() - 1; i++) {
+            Location pt = path.get(i);
+            if (pt == null || !Objects.equals(pt.getWorld(), actualHeadLoc.getWorld())) continue;
+            double d = pt.distanceSquared(actualHeadLoc);
+            if (d < bestDistSq) {
+                bestDistSq = d;
+                nearestIdx = i;
+            }
+        }
+        if (nearestIdx == 0 || bestDistSq > 4.0) {
+            return path;
+        }
+
+        List<Location> trimmed = new ArrayList<>();
+        Location snappedStart = snapToRailHeight(actualHeadLoc);
+        trimmed.add(snappedStart != null ? snappedStart : actualHeadLoc.clone());
+        for (int i = nearestIdx + 1; i < path.size(); i++) {
+            trimmed.add(path.get(i));
+        }
+        return trimmed.size() >= 2 ? trimmed : path;
+    }
+
     private static Location snapToRail(Location loc) {
         if (loc == null) return null;
         // 避免在未加載區塊中同步尋找方塊，這會觸發區塊載入並可能導致主線程卡死（Watchdog 判定為 Infinite Loop）
