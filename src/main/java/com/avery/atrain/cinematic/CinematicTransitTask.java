@@ -6,7 +6,6 @@ import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.util.RailPathSampler;
 import com.avery.atrain.util.TextUtil;
-import io.papermc.paper.entity.TeleportFlag;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Sound;
@@ -395,7 +394,7 @@ public final class CinematicTransitTask {
                     Location tpLoc = target.clone();
                     tpLoc.setYaw(curPos.getYaw());
                     tpLoc.setPitch(curPos.getPitch());
-                    c.teleport(tpLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+                    c.teleport(tpLoc);
                     c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
                     c.setVelocity(expectedStep);
                 } else {
@@ -404,7 +403,7 @@ public final class CinematicTransitTask {
                         Location snapLoc = target.clone();
                         snapLoc.setYaw(curPos.getYaw());
                         snapLoc.setPitch(curPos.getPitch());
-                        c.teleport(snapLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+                        c.teleport(snapLoc);
                         c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
                         c.setVelocity(expectedStep);
                     } else {
@@ -554,7 +553,7 @@ public final class CinematicTransitTask {
                 Location tpLoc = stopLoc.clone();
                 tpLoc.setYaw(cur.getYaw());
                 tpLoc.setPitch(cur.getPitch());
-                c.teleport(tpLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+                c.teleport(tpLoc);
             }
         }
         freezeAll();

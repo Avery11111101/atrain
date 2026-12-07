@@ -14,7 +14,8 @@ import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
-import io.papermc.paper.entity.TeleportFlag;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.Server;
@@ -136,10 +137,10 @@ public class ContinuingRideAndConsistTest {
                             state.lastTeleportLoc = l.clone();
                             state.loc = l.clone();
                         }
-                        if (args != null && args.length >= 2 && args[1] instanceof TeleportFlag[] flags) {
+                        if (args != null && args.length >= 2 && args[1] instanceof Object[] flags) {
                             state.lastTeleportFlags = flags;
-                        } else if (args != null && args.length >= 2 && args[1] instanceof TeleportFlag flag) {
-                            state.lastTeleportFlags = new Object[]{flag};
+                        } else if (args != null && args.length >= 2 && args[1] != null) {
+                            state.lastTeleportFlags = new Object[]{args[1]};
                         } else {
                             state.lastTeleportFlags = null;
                         }
@@ -179,6 +180,10 @@ public class ContinuingRideAndConsistTest {
     }
 
     private static Player stubPlayer(UUID uuid, String name, RideableMinecart vehicle) {
+        return stubPlayer(uuid, name, vehicle, null);
+    }
+
+    private static Player stubPlayer(UUID uuid, String name, RideableMinecart vehicle, List<String> messages) {
         return (Player) Proxy.newProxyInstance(
                 Player.class.getClassLoader(),
                 new Class<?>[]{Player.class},
@@ -188,7 +193,17 @@ public class ContinuingRideAndConsistTest {
                     case "isOnline" -> true;
                     case "hasPermission" -> false;
                     case "getVehicle" -> vehicle;
-                    case "sendMessage", "sendActionBar", "playSound", "stopSound" -> null;
+                    case "sendMessage" -> {
+                        if (messages != null && args != null && args.length > 0) {
+                            if (args[0] instanceof Component c) {
+                                messages.add(PlainTextComponentSerializer.plainText().serialize(c));
+                            } else if (args[0] != null) {
+                                messages.add(String.valueOf(args[0]));
+                            }
+                        }
+                        yield null;
+                    }
+                    case "sendActionBar", "playSound", "stopSound" -> null;
                     case "equals" -> args != null && args.length == 1 && proxy == args[0];
                     case "hashCode" -> uuid.hashCode();
                     case "toString" -> "StubPlayer(" + name + ")";
@@ -547,7 +562,7 @@ public class ContinuingRideAndConsistTest {
     }
 
     @Test
-    @DisplayName("CinematicTransitTask.tick 應保留原車 yaw/pitch、使用 RETAIN_PASSENGERS 且禁止逆向倒車")
+    @DisplayName("CinematicTransitTask.tick 應保留原車 yaw/pitch、使用標準 teleport（自動保留乘客）且禁止逆向倒車")
     void testTickPreservesYawPitchAndPreventsReverseVelocity() throws Exception {
         TestEnv env = createEnv();
 
@@ -568,8 +583,7 @@ public class ContinuingRideAndConsistTest {
         assertNotNull(cartState.lastTeleportLoc);
         assertEquals(135.0f, cartState.lastTeleportLoc.getYaw(), 1e-4f);
         assertEquals(-10.0f, cartState.lastTeleportLoc.getPitch(), 1e-4f);
-        assertNotNull(cartState.lastTeleportFlags);
-        assertEquals(TeleportFlag.EntityState.RETAIN_PASSENGERS, cartState.lastTeleportFlags[0]);
+        assertNull(cartState.lastTeleportFlags);
         assertTrue(cartState.velocity.getX() > 0.0, "不應施加負 X 倒車速度");
     }
 
@@ -583,5 +597,28 @@ public class ContinuingRideAndConsistTest {
         assertEquals(1.05f, CinematicTransitTask.computeMovingSoundPitch(0.85), 1e-4f);
         assertEquals(0.975f, CinematicTransitTask.computeMovingSoundPitch(0.925), 1e-4f);
         assertEquals(0.90f, CinematicTransitTask.computeMovingSoundPitch(1.0), 1e-4f);
+    }
+
+    @Test
+    @DisplayName("續乘驗票應對付費乘客與站主本人發送對應提示訊息")
+    void testContinuingRideSendsChargeAndOwnerFreeNotices() throws Exception {
+        TestEnv env = createEnv();
+        UUID ownerId = UUID.randomUUID();
+        UUID riderId = UUID.randomUUID();
+        env.stopB.setOwnerUuid(ownerId);
+        env.economy.setBalance(riderId, 50.0);
+
+        List<String> riderMessages = new ArrayList<>();
+        List<String> ownerMessages = new ArrayList<>();
+        Player rider = stubPlayer(riderId, "Rider", null, riderMessages);
+        Player owner = stubPlayer(ownerId, "Owner", null, ownerMessages);
+
+        assertTrue(env.plugin.getCartSpawnManager().verifyAndChargeContinuingRide(rider, env.stopB, env.stopC));
+        assertTrue(riderMessages.stream().anyMatch(m -> m.contains("續乘經過") && m.contains("B站") && m.contains("15.00")),
+                "一般乘客續乘應收到扣款提示：" + riderMessages);
+
+        assertTrue(env.plugin.getCartSpawnManager().verifyAndChargeContinuingRide(owner, env.stopB, env.stopC));
+        assertTrue(ownerMessages.stream().anyMatch(m -> m.contains("續乘經過您的車站") && m.contains("B站") && m.contains("免收車資")),
+                "站主本人續乘應收到免收車資提示：" + ownerMessages);
     }
 }

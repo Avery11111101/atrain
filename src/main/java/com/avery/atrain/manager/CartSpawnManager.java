@@ -3,6 +3,7 @@ package com.avery.atrain.manager;
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.cinematic.CinematicTransitTask;
 import com.avery.atrain.economy.FareResult;
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
@@ -161,7 +162,7 @@ public class CartSpawnManager {
                 && plugin.getCinematicTransitManager().isTerminus(stop, at)) {
             return true;
         }
-        return chargeAndNotify(player, stop, nextStop, fareService);
+        return chargeAndNotify(player, stop, nextStop, fareService, false);
     }
 
     /**
@@ -179,11 +180,12 @@ public class CartSpawnManager {
             TextUtil.send(player, "<red>此為私人車站，您沒有搭乘權限。");
             return false;
         }
-        return chargeAndNotify(player, origin, nextStop, fareService);
+        return chargeAndNotify(player, origin, nextStop, fareService, true);
     }
 
     private boolean chargeAndNotify(Player player, Stop origin, Stop nextStop,
-                                    com.avery.atrain.economy.FareService fareService) {
+                                    com.avery.atrain.economy.FareService fareService,
+                                    boolean continuing) {
         FareResult fareResult = fareService.tryChargeBoarding(player, origin, nextStop);
         if (!fareResult.allowed()) {
             if (FareResult.REASON_PRIVATE_DENIED.equals(fareResult.reasonCode())) {
@@ -194,21 +196,49 @@ public class CartSpawnManager {
             }
             return false;
         }
+        String stationName = TextUtil.escapePlain(origin.getDisplayName());
         if (fareResult.charged()) {
-            TextUtil.send(player, "<green>已支付車資 <gold>"
-                    + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
-            if (plugin.getConfigManager().isEconomyPayStationOwner()
+            if (continuing) {
+                TextUtil.send(player, "<green>續乘經過 <gold>" + stationName
+                        + "<green>，已支付車資 <gold>"
+                        + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
+            } else {
+                TextUtil.send(player, "<green>已支付車資 <gold>"
+                        + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
+            }
+            boolean payOwner = plugin.getConfigManager() != null
+                    && plugin.getConfigManager().isEconomyPayStationOwner();
+            if (payOwner
                     && origin.getOwnerUuid() != null
                     && !origin.isOwnedBy(player.getUniqueId())) {
                 Player owner = Bukkit.getPlayer(origin.getOwnerUuid());
                 if (owner != null && owner.isOnline()) {
                     TextUtil.send(owner, "<green>玩家 <white>" + TextUtil.escapePlain(player.getName())
-                            + " <green>搭乘了您的車站 <gold>" + TextUtil.escapePlain(origin.getDisplayName())
+                            + " <green>搭乘了您的車站 <gold>" + stationName
                             + "<green>，您獲得車資 <gold>" + TextUtil.escapePlain(fareResult.formattedAmount()) + "<green>。");
                 }
             }
+        } else if (isPaidStop(origin, nextStop, fareService)) {
+            if (origin.isOwnedBy(player.getUniqueId())) {
+                if (continuing) {
+                    TextUtil.send(player, "<gray>續乘經過您的車站 <gold>" + stationName + "<gray>，本次免收車資。");
+                } else {
+                    TextUtil.send(player, "<gray>車站 <gold>" + stationName + "<gray> 為您的車站，本次免收車資。");
+                }
+            } else if (FareResult.REASON_NO_ECONOMY.equals(fareResult.reasonCode())) {
+                TextUtil.send(player, "<gray>未偵測到經濟系統，車站 <gold>" + stationName + "<gray> 本次免費搭乘。");
+            }
         }
         return true;
+    }
+
+    private static boolean isPaidStop(Stop origin, Stop nextStop,
+                                      com.avery.atrain.economy.FareService fareService) {
+        FareMode mode = origin.getFareMode();
+        if (mode == null || mode == FareMode.FREE) {
+            return false;
+        }
+        return fareService.calculateFare(origin, nextStop) > 0.0;
     }
 
     /**
