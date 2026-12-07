@@ -407,18 +407,15 @@ public final class CinematicTransitTask {
                         ? target.toVector().subtract(entry.lastPos.toVector())
                         : new Vector(0, 0, 0);
 
-                if (shouldForceTeleport(curPos, target)) {
-                    Location tpLoc = target.clone();
-                    tpLoc.setYaw(curPos.getYaw());
-                    tpLoc.setPitch(curPos.getPitch());
-                    teleportRetainingPassengers(c, tpLoc);
-                    c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
-                    c.setVelocity(expectedStep);
-                } else {
-                    Vector vel = computeTrackingVelocity(curPos, target, expectedStep);
-                    c.setMaxSpeed(Math.max(2.0, vel.length() * 1.5 + 0.5));
-                    c.setVelocity(vel);
-                }
+                // 每 tick 以 RETAIN_PASSENGERS 精準導引至目標軌道座標，保留原車朝向避免乘客視角旋轉，
+                // 並以 expectedStep 供客戶端渲染補幀，徹底消除物理追蹤偏差與進站彎道卡頓
+                Location tpLoc = target.clone();
+                tpLoc.setYaw(curPos.getYaw());
+                tpLoc.setPitch(curPos.getPitch());
+                teleportRetainingPassengers(c, tpLoc);
+
+                c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
+                c.setVelocity(expectedStep);
                 entry.lastPos = target;
             }
         }
@@ -443,34 +440,6 @@ public final class CinematicTransitTask {
         return RailPathSampler.sampleAtDistance(path, carDist);
     }
 
-    static boolean shouldForceTeleport(Location curPos, Location target) {
-        if (curPos == null || target == null) return false;
-        if (curPos.getWorld() == null || target.getWorld() == null
-                || !curPos.getWorld().equals(target.getWorld())) {
-            return true;
-        }
-        double dx = target.getX() - curPos.getX();
-        double dz = target.getZ() - curPos.getZ();
-        double dy = target.getY() - curPos.getY();
-        return (dx * dx + dz * dz) > 1.44 || Math.abs(dy) > 0.75;
-    }
-
-    static Vector computeTrackingVelocity(Location curPos, Location target, Vector expectedStep) {
-        double expectedY = expectedStep != null ? expectedStep.getY() : 0.0;
-        double expectedHoriz = expectedStep != null ? Math.hypot(expectedStep.getX(), expectedStep.getZ()) : 0.0;
-        double dx = target.getX() - curPos.getX();
-        double dz = target.getZ() - curPos.getZ();
-        Vector vel = new Vector(dx, expectedY, dz);
-        double velHoriz = Math.hypot(dx, dz);
-        double maxHoriz = Math.max(0.8, expectedHoriz * 1.8);
-        if (velHoriz > maxHoriz && velHoriz > 1e-6) {
-            double scale = maxHoriz / velHoriz;
-            vel.setX(dx * scale);
-            vel.setZ(dz * scale);
-        }
-        return vel;
-    }
-
     @SuppressWarnings({"deprecation", "removal"})
     private static void teleportRetainingPassengers(RideableMinecart cart, Location loc) {
         if (cart == null || loc == null) return;
@@ -492,7 +461,9 @@ public final class CinematicTransitTask {
         Set<UUID> passengerIds = new java.util.HashSet<>(passengers.size());
         for (Player p : passengers) {
             passengerIds.add(p.getUniqueId());
-            p.playSound(p, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, volume, pitch);
+            if (p.isInsideVehicle()) {
+                p.playSound(p, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, volume, pitch);
+            }
         }
         if (at != null && at.getWorld() != null) {
             float nearbyVol = volume * 0.7f;

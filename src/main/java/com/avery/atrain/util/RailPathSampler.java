@@ -191,7 +191,10 @@ public final class RailPathSampler {
         if (!loc.getWorld().isChunkLoaded(chunkX, chunkZ)) {
             return loc.clone();
         }
-        Block rail = RailUtil.findNearestRailBlock(loc, 4);
+        Block rail = RailUtil.findRailBlock(loc);
+        if (rail == null) {
+            rail = RailUtil.findNearestRailBlock(loc, 1);
+        }
         if (rail != null) {
             double y = rail.getY();
             if (rail.getBlockData() instanceof org.bukkit.block.data.Rail r) {

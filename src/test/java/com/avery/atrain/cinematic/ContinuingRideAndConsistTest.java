@@ -563,7 +563,7 @@ public class ContinuingRideAndConsistTest {
     }
 
     @Test
-    @DisplayName("CinematicTransitTask.tick 平時應平滑追蹤不強制傳送，落後超過門檻與到站時應保留乘客與原車朝向傳送")
+    @DisplayName("CinematicTransitTask.tick 每 tick 應以 RETAIN_PASSENGERS 精準導引、保留朝向且平軌無 Y 軸抖動")
     @SuppressWarnings({"deprecation", "removal"})
     void testTickPreservesYawPitchAndPreventsReverseVelocity() throws Exception {
         TestEnv env = createEnv();
@@ -578,18 +578,22 @@ public class ContinuingRideAndConsistTest {
                 env.plugin, cart, p, env.stopA, env.line, TravelDirection.FORWARD);
         task.beginMove();
 
-        // 1. 微小誤差（<= 1.2 格）時不強制 teleport，且平軌 Y 速度維持 0（避免 0.0625 高度差造成上下抖動）
+        // 1. 第一 tick 即應透過 RETAIN_PASSENGERS 傳送精準對齊路徑，保留原車朝向且無 Y 軸下壓抖動
         task.tick();
-        assertNull(cartState.lastTeleportLoc, "誤差在容許範圍內時不應每 tick 強制傳送");
-        assertEquals(0.0, cartState.velocity.getY(), 1e-6, "平軌追蹤不應產生 Y 軸下壓抖動");
-
-        // 2. 卡在彎道或障礙物導致落後 > 1.2 格時，應強制傳送脫困並保留乘客與朝向
-        cartState.loc = new Location(env.world, -3.0, 64.0625, 0, 135.0f, -10.0f);
-        task.tick();
-        assertNotNull(cartState.lastTeleportLoc, "落後超過門檻時應強制傳送脫困");
+        assertNotNull(cartState.lastTeleportLoc, "每 tick 應精準導引傳送至目標軌道位置");
         assertEquals(135.0f, cartState.lastTeleportLoc.getYaw(), 1e-4f);
         assertEquals(-10.0f, cartState.lastTeleportLoc.getPitch(), 1e-4f);
         assertNotNull(cartState.lastTeleportFlags);
+        assertEquals(TeleportFlag.EntityState.RETAIN_PASSENGERS, cartState.lastTeleportFlags[0]);
+        assertEquals(0.0, cartState.velocity.getY(), 1e-6, "平軌導引不應產生 Y 軸上下抖動");
+        assertTrue(cartState.velocity.getX() >= 0.0, "正向發車不應出現負向倒車速度");
+
+        // 2. 模擬進站前彎道微偏（< 1.2 格），仍應精準傳送修正，不會因低於門檻而卡在彎道
+        cartState.lastTeleportLoc = null;
+        cartState.lastTeleportFlags = null;
+        cartState.loc = new Location(env.world, cartState.loc.getX() - 0.35, 64.0625, 0.35, 135.0f, -10.0f);
+        task.tick();
+        assertNotNull(cartState.lastTeleportLoc, "進站前微小偏差亦應即時傳送修正，避免卡在彎道");
         assertEquals(TeleportFlag.EntityState.RETAIN_PASSENGERS, cartState.lastTeleportFlags[0]);
 
         // 3. 到站停靠時應保留乘客傳送至月台
@@ -599,20 +603,6 @@ public class ContinuingRideAndConsistTest {
         assertNotNull(cartState.lastTeleportLoc, "到站時應強制傳送對齊月台");
         assertNotNull(cartState.lastTeleportFlags);
         assertEquals(TeleportFlag.EntityState.RETAIN_PASSENGERS, cartState.lastTeleportFlags[0]);
-    }
-
-    @Test
-    @DisplayName("CinematicTransitTask.computeTrackingVelocity 應保留路徑坡度 Y 而不受鐵軌 0.0625 高度差影響")
-    void testTrackingVelocityPreservesExpectedYWithoutPressingDown() throws Exception {
-        TestEnv env = createEnv();
-        Location cur = new Location(env.world, 10.0, 64.0625, 5.0);
-        Location target = new Location(env.world, 10.4, 64.0, 5.0);
-        Vector expectedStep = new Vector(0.3, 0.0, 0.0);
-
-        Vector vel = CinematicTransitTask.computeTrackingVelocity(cur, target, expectedStep);
-        assertEquals(0.4, vel.getX(), 1e-6);
-        assertEquals(0.0, vel.getY(), 1e-6);
-        assertEquals(0.0, vel.getZ(), 1e-6);
     }
 
     @Test

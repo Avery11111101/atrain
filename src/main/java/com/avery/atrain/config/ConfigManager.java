@@ -92,7 +92,7 @@ public class ConfigManager {
         return (float) Math.max(0.0, Math.min(1.0, v));
     }
     public int getCinematicSoundIntervalTicks() {
-        return Math.max(4, config.getInt("settings.cinematic_sound_interval_ticks", 12));
+        return Math.max(4, config.getInt("settings.cinematic_sound_interval_ticks", 18));
     }
     public boolean isCinematicCountdownEnabled() { return config.getBoolean("settings.cinematic_countdown", true); }
     public void setCinematicCountdownEnabled(boolean enabled) {
