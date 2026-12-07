@@ -102,6 +102,7 @@ public class ContinuingRideAndConsistTest {
         double maxSpeed = 0.4;
         boolean gravity = true;
         boolean slowWhenEmpty = true;
+        boolean silent = false;
         final Vector derailedMod = new Vector(0.5, 0.5, 0.5);
         final Vector flyingMod = new Vector(0.95, 0.95, 0.95);
         final List<Entity> passengers = new ArrayList<>();
@@ -169,6 +170,11 @@ public class ContinuingRideAndConsistTest {
                         if (args != null && args.length == 1 && args[0] instanceof Boolean b) state.slowWhenEmpty = b;
                         yield null;
                     }
+                    case "isSilent" -> state.silent;
+                    case "setSilent" -> {
+                        if (args != null && args.length == 1 && args[0] instanceof Boolean b) state.silent = b;
+                        yield null;
+                    }
                     case "getDerailedVelocityMod" -> state.derailedMod.clone();
                     case "setDerailedVelocityMod", "setFlyingVelocityMod" -> null;
                     case "getFlyingVelocityMod" -> state.flyingMod.clone();
@@ -194,6 +200,7 @@ public class ContinuingRideAndConsistTest {
                     case "isOnline" -> true;
                     case "hasPermission" -> false;
                     case "getVehicle" -> vehicle;
+                    case "isInsideVehicle" -> vehicle != null;
                     case "sendMessage" -> {
                         if (messages != null && args != null && args.length > 0) {
                             if (args[0] instanceof Component c) {
@@ -606,15 +613,22 @@ public class ContinuingRideAndConsistTest {
     }
 
     @Test
-    @DisplayName("移動音效 pitch 應依進度平滑過渡")
-    void testMovingSoundPitchSmoothTransition() {
-        assertEquals(0.90f, CinematicTransitTask.computeMovingSoundPitch(0.0), 1e-4f);
-        assertEquals(0.975f, CinematicTransitTask.computeMovingSoundPitch(0.075), 1e-4f);
-        assertEquals(1.05f, CinematicTransitTask.computeMovingSoundPitch(0.15), 1e-4f);
-        assertEquals(1.05f, CinematicTransitTask.computeMovingSoundPitch(0.50), 1e-4f);
-        assertEquals(1.05f, CinematicTransitTask.computeMovingSoundPitch(0.85), 1e-4f);
-        assertEquals(0.975f, CinematicTransitTask.computeMovingSoundPitch(0.925), 1e-4f);
-        assertEquals(0.90f, CinematicTransitTask.computeMovingSoundPitch(1.0), 1e-4f);
+    @DisplayName("導引行駛應靜音原版礦車並在結束時恢復原狀")
+    void testMovingSoundSilencesCartAndRestoresOnCancel() throws Exception {
+        TestEnv env = createEnv();
+        CartState cartState = new CartState();
+        cartState.loc = new Location(env.world, 0.5, 64.0625, 0.5, 90.0f, 0.0f);
+        RideableMinecart cart = stubCart(cartState);
+        Player p = stubPlayer(UUID.randomUUID(), "Rider", cart);
+        cartState.passengers.add(p);
+
+        CinematicTransitTask task = new CinematicTransitTask(
+                env.plugin, cart, p, env.stopA, env.line, TravelDirection.FORWARD);
+        task.beginMove();
+        assertTrue(cartState.silent, "導引移動期間應靜音原版礦車以免音效衝突");
+
+        task.cancel();
+        assertFalse(cartState.silent, "導引取消後應恢復礦車原本靜音狀態");
     }
 
     @Test

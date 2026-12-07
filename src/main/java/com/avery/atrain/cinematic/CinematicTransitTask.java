@@ -39,6 +39,7 @@ public final class CinematicTransitTask {
         Location lastPos;
         final boolean gravityWasEnabled;
         final boolean slowWhenEmptyWasEnabled;
+        final boolean silentWasEnabled;
         final Vector derailedVelocityMod;
         final Vector flyingVelocityMod;
 
@@ -46,6 +47,7 @@ public final class CinematicTransitTask {
             this.cart = cart;
             this.gravityWasEnabled = cart != null && cart.hasGravity();
             this.slowWhenEmptyWasEnabled = cart == null || cart.isSlowWhenEmpty();
+            this.silentWasEnabled = cart != null && cart.isSilent();
             this.derailedVelocityMod = cart != null ? cart.getDerailedVelocityMod().clone() : new Vector(0.5, 0.5, 0.5);
             this.flyingVelocityMod = cart != null ? cart.getFlyingVelocityMod().clone() : new Vector(0.95, 0.95, 0.95);
         }
@@ -420,9 +422,7 @@ public final class CinematicTransitTask {
             }
         }
 
-        RideableMinecart head = getHeadCart();
-        Location soundLoc = headPos != null ? headPos : (head != null ? head.getLocation() : null);
-        playMovingSound(soundLoc, progress);
+        playMovingSound();
         updateArrivalCountdown();
 
         if (moveElapsed >= moveTicks) {
@@ -450,42 +450,17 @@ public final class CinematicTransitTask {
         }
     }
 
-    private void playMovingSound(Location at, double progress) {
+    private void playMovingSound() {
         if (!plugin.getConfigManager().isCinematicSoundEnabled()) return;
         int interval = plugin.getConfigManager().getCinematicSoundIntervalTicks();
         if ((moveElapsed - 1) % interval != 0) return;
         float volume = plugin.getConfigManager().getCinematicSoundVolume();
         if (volume <= 0f) return;
-        float pitch = computeMovingSoundPitch(progress);
-        List<Player> passengers = getOnlinePassengers();
-        Set<UUID> passengerIds = new java.util.HashSet<>(passengers.size());
-        for (Player p : passengers) {
-            passengerIds.add(p.getUniqueId());
+        for (Player p : getOnlinePassengers()) {
             if (p.isInsideVehicle()) {
-                p.playSound(p, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, volume, pitch);
+                p.playSound(p, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, volume, 1.0f);
             }
         }
-        if (at != null && at.getWorld() != null) {
-            float nearbyVol = volume * 0.7f;
-            for (Player nearby : at.getWorld().getPlayers()) {
-                if (passengerIds.contains(nearby.getUniqueId())) continue;
-                if (nearby.getVehicle() instanceof Minecart) continue;
-                if (nearby.getLocation().distanceSquared(at) <= 256.0) {
-                    nearby.playSound(at, Sound.ENTITY_MINECART_RIDING, SoundCategory.NEUTRAL, nearbyVol, pitch);
-                }
-            }
-        }
-    }
-
-    static float computeMovingSoundPitch(double progress) {
-        double clamped = Math.max(0.0, Math.min(1.0, progress));
-        if (clamped < 0.15) {
-            return (float) (0.90 + (clamped / 0.15) * 0.15);
-        }
-        if (clamped > 0.85) {
-            return (float) (1.05 - ((clamped - 0.85) / 0.15) * 0.15);
-        }
-        return 1.05f;
     }
 
     private void stopMovingSound() {
@@ -645,6 +620,7 @@ public final class CinematicTransitTask {
     private void configureGuidedPhysics(RideableMinecart c, double maxSpeed) {
         c.setGravity(false);
         c.setSlowWhenEmpty(false);
+        c.setSilent(true);
         c.setDerailedVelocityMod(new Vector(1, 1, 1));
         c.setFlyingVelocityMod(new Vector(1, 1, 1));
         c.setMaxSpeed(maxSpeed);
@@ -656,6 +632,7 @@ public final class CinematicTransitTask {
         if (c == null || !c.isValid() || c.isDead()) return;
         c.setGravity(false);
         c.setSlowWhenEmpty(false);
+        c.setSilent(true);
         c.setVelocity(new Vector(0, 0, 0));
         c.setMaxSpeed(0);
     }
@@ -666,6 +643,7 @@ public final class CinematicTransitTask {
         if (c != null && c.isValid() && !c.isDead()) {
             c.setGravity(entry.gravityWasEnabled);
             c.setSlowWhenEmpty(entry.slowWhenEmptyWasEnabled);
+            c.setSilent(entry.silentWasEnabled);
             c.setDerailedVelocityMod(entry.derailedVelocityMod);
             c.setFlyingVelocityMod(entry.flyingVelocityMod);
             c.setMaxSpeed(0.4);
