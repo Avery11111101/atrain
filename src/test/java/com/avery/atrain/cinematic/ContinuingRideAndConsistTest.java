@@ -632,6 +632,30 @@ public class ContinuingRideAndConsistTest {
     }
 
     @Test
+    @DisplayName("停靠駐留期間若車廂遭碰撞位移應自動鎖回停靠點")
+    void testDwellingPinsCartPositionWhenNudged() throws Exception {
+        TestEnv env = createEnv();
+        CartState cartState = new CartState();
+        Location stopLoc = new Location(env.world, 10.5, 64.0625, 0.5, 0.0f, 0.0f);
+        cartState.loc = stopLoc.clone();
+        RideableMinecart cart = stubCart(cartState);
+        Player p = stubPlayer(UUID.randomUUID(), "Rider", cart);
+        cartState.passengers.add(p);
+
+        CinematicTransitTask task = new CinematicTransitTask(
+                env.plugin, cart, p, env.stopA, env.line, TravelDirection.FORWARD);
+        task.beginDwell(80);
+
+        // 模擬停靠期間尾車/頭車因撞到方塊被往後彈開
+        cartState.lastTeleportLoc = null;
+        cartState.loc = new Location(env.world, 9.8, 64.0625, 0.5, 0.0f, 0.0f);
+        task.tick();
+
+        assertNotNull(cartState.lastTeleportLoc, "停靠期間位移超過門檻應自動拉回駐留座標");
+        assertEquals(stopLoc.getX(), cartState.lastTeleportLoc.getX(), 1e-6);
+    }
+
+    @Test
     @DisplayName("續乘驗票應對付費乘客與站主本人發送對應提示訊息")
     void testContinuingRideSendsChargeAndOwnerFreeNotices() throws Exception {
         TestEnv env = createEnv();

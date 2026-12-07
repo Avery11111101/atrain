@@ -89,7 +89,10 @@ public final class RailPathSampler {
             return path;
         }
 
-        Block currentRail = RailUtil.findNearestRailBlock(end, 2);
+        Block currentRail = RailUtil.findRailBlock(end);
+        if (currentRail == null) {
+            currentRail = RailUtil.findNearestRailBlock(end, 1);
+        }
         if (currentRail == null) {
             return path;
         }
@@ -99,6 +102,9 @@ public final class RailPathSampler {
         String startKey = RailUtil.blockKey(currentRail);
         if (startKey != null) visited.add(startKey);
 
+        boolean enteredPlatform = targetStop.containsRail(end);
+        int lastPlatformSize = enteredPlatform ? extended.size() : -1;
+
         for (int step = 0; step < 16; step++) {
             Block nextRail = RailUtil.walkNextRail(currentRail, dir);
             if (nextRail == null) break;
@@ -107,7 +113,12 @@ public final class RailPathSampler {
             if (nextKey == null || !visited.add(nextKey)) break;
 
             Location nextLoc = RailUtil.cartPositionOnRail(nextRail);
-            if (!targetStop.containsRail(nextLoc)) break;
+            boolean onPlatform = targetStop.containsRail(nextLoc);
+            if (!onPlatform) {
+                if (enteredPlatform || step >= 2) break;
+            } else {
+                enteredPlatform = true;
+            }
 
             Location curLoc = RailUtil.cartPositionOnRail(currentRail);
             Vector stepDir = nextLoc.toVector().subtract(curLoc.toVector());
@@ -116,9 +127,26 @@ public final class RailPathSampler {
                 dir = stepDir.normalize();
             }
             extended.add(nextLoc);
+            if (onPlatform) {
+                lastPlatformSize = extended.size();
+            }
             currentRail = nextRail;
         }
 
+        if (lastPlatformSize < 0) {
+            return path;
+        }
+        if (lastPlatformSize < extended.size()) {
+            extended = new ArrayList<>(extended.subList(0, lastPlatformSize));
+        }
+        // 讓頭車停在最後一格金磚的前緣（+0.35 格內），為多節編組尾車預留最大進站空間
+        Location tailEnd = extended.get(extended.size() - 1);
+        if (tailEnd != null && dir != null && dir.lengthSquared() > 1e-4) {
+            Location frontEdge = tailEnd.clone().add(dir.clone().multiply(0.35));
+            if (targetStop.containsRail(frontEdge)) {
+                extended.add(frontEdge);
+            }
+        }
         if (extended.size() == path.size()) {
             return path;
         }

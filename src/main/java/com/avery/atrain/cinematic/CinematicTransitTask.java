@@ -37,6 +37,7 @@ public final class CinematicTransitTask {
     private static final class CarEntry {
         final RideableMinecart cart;
         Location lastPos;
+        Location dwellPos;
         final boolean gravityWasEnabled;
         final boolean slowWhenEmptyWasEnabled;
         final boolean silentWasEnabled;
@@ -201,6 +202,7 @@ public final class CinematicTransitTask {
         CarEntry entry = new CarEntry(cart);
         cars.add(entry);
         freezeCart(entry);
+        entry.dwellPos = cart.getLocation();
         if (passenger != null) {
             paidPassengersAtCurrentStop.add(passenger.getUniqueId());
         }
@@ -349,6 +351,7 @@ public final class CinematicTransitTask {
         for (CarEntry entry : cars) {
             RideableMinecart c = entry.cart;
             if (c == null || !c.isValid() || c.isDead()) continue;
+            entry.dwellPos = null;
             configureGuidedPhysics(c, 0);
             entry.lastPos = c.getLocation();
         }
@@ -367,6 +370,7 @@ public final class CinematicTransitTask {
             return;
         }
         if (phase == Phase.DWELLING) {
+            pinDwellingCarts();
             updateDwellCountdown();
             return;
         }
@@ -523,6 +527,7 @@ public final class CinematicTransitTask {
                 tpLoc.setYaw(cur.getYaw());
                 tpLoc.setPitch(cur.getPitch());
                 teleportRetainingPassengers(c, tpLoc);
+                entry.dwellPos = tpLoc;
             }
         }
         freezeAll();
@@ -588,9 +593,29 @@ public final class CinematicTransitTask {
         }
     }
 
+    private void pinDwellingCarts() {
+        for (CarEntry entry : cars) {
+            RideableMinecart c = entry.cart;
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            c.setVelocity(new Vector(0, 0, 0));
+            c.setMaxSpeed(0);
+            if (entry.dwellPos != null && c.getWorld() != null
+                    && c.getWorld().equals(entry.dwellPos.getWorld())
+                    && c.getLocation().distanceSquared(entry.dwellPos) > 0.04) {
+                Location tpLoc = entry.dwellPos.clone();
+                tpLoc.setYaw(c.getLocation().getYaw());
+                tpLoc.setPitch(c.getLocation().getPitch());
+                teleportRetainingPassengers(c, tpLoc);
+            }
+        }
+    }
+
     private void freezeAll() {
         for (CarEntry entry : cars) {
             freezeCart(entry);
+            if (entry.cart != null && entry.cart.isValid() && !entry.cart.isDead() && entry.dwellPos == null) {
+                entry.dwellPos = entry.cart.getLocation();
+            }
         }
     }
 
@@ -617,6 +642,7 @@ public final class CinematicTransitTask {
 
     private void restoreCartPhysics(CarEntry entry) {
         entry.lastPos = null;
+        entry.dwellPos = null;
         RideableMinecart c = entry.cart;
         if (c != null && c.isValid() && !c.isDead()) {
             c.setGravity(entry.gravityWasEnabled);
