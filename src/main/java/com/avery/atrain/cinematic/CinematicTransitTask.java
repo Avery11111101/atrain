@@ -6,6 +6,7 @@ import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.util.RailPathSampler;
 import com.avery.atrain.util.TextUtil;
+import io.papermc.paper.entity.TeleportFlag;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Sound;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -348,7 +350,19 @@ public final class CinematicTransitTask {
             RideableMinecart c = entry.cart;
             if (c == null || !c.isValid() || c.isDead()) continue;
             configureGuidedPhysics(c, maxSpeed);
-            entry.lastPos = c.getLocation();
+            Location initPos = c.getLocation();
+            Location snappedInit = RailPathSampler.snapToRailHeight(initPos);
+            if (snappedInit != null && Math.abs(snappedInit.getY() - initPos.getY()) > 1e-4) {
+                entry.lastPos = snappedInit;
+            } else if (!path.isEmpty() && path.get(0) != null
+                    && Objects.equals(path.get(0).getWorld(), initPos.getWorld())
+                    && Math.abs(path.get(0).getY() - initPos.getY()) <= 0.1) {
+                Location aligned = initPos.clone();
+                aligned.setY(path.get(0).getY());
+                entry.lastPos = aligned;
+            } else {
+                entry.lastPos = initPos;
+            }
         }
 
         notifyAllPassengers("cinematic.departing", Map.of(
@@ -387,16 +401,24 @@ public final class CinematicTransitTask {
                 if (i == 0) {
                     headPos = target;
                 }
-                if (entry.lastPos != null && entry.lastPos.getWorld() != null
-                        && entry.lastPos.getWorld().equals(target.getWorld())) {
-                    Vector vel = target.toVector().subtract(entry.lastPos.toVector());
+                Location curPos = c.getLocation();
+                Vector expectedStep = (entry.lastPos != null && entry.lastPos.getWorld() != null
+                        && entry.lastPos.getWorld().equals(target.getWorld()))
+                        ? target.toVector().subtract(entry.lastPos.toVector())
+                        : new Vector(0, 0, 0);
+
+                if (shouldForceTeleport(curPos, target)) {
+                    Location tpLoc = target.clone();
+                    tpLoc.setYaw(curPos.getYaw());
+                    tpLoc.setPitch(curPos.getPitch());
+                    teleportRetainingPassengers(c, tpLoc);
+                    c.setMaxSpeed(Math.max(2.0, expectedStep.length() * 1.5 + 0.5));
+                    c.setVelocity(expectedStep);
+                } else {
+                    Vector vel = computeTrackingVelocity(curPos, target, expectedStep);
+                    c.setMaxSpeed(Math.max(2.0, vel.length() * 1.5 + 0.5));
                     c.setVelocity(vel);
                 }
-                Location curPos = c.getLocation();
-                Location tpLoc = target.clone();
-                tpLoc.setYaw(curPos.getYaw());
-                tpLoc.setPitch(curPos.getPitch());
-                c.teleport(tpLoc);
                 entry.lastPos = target;
             }
         }
@@ -419,6 +441,44 @@ public final class CinematicTransitTask {
             }
         }
         return RailPathSampler.sampleAtDistance(path, carDist);
+    }
+
+    static boolean shouldForceTeleport(Location curPos, Location target) {
+        if (curPos == null || target == null) return false;
+        if (curPos.getWorld() == null || target.getWorld() == null
+                || !curPos.getWorld().equals(target.getWorld())) {
+            return true;
+        }
+        double dx = target.getX() - curPos.getX();
+        double dz = target.getZ() - curPos.getZ();
+        double dy = target.getY() - curPos.getY();
+        return (dx * dx + dz * dz) > 1.44 || Math.abs(dy) > 0.75;
+    }
+
+    static Vector computeTrackingVelocity(Location curPos, Location target, Vector expectedStep) {
+        double expectedY = expectedStep != null ? expectedStep.getY() : 0.0;
+        double expectedHoriz = expectedStep != null ? Math.hypot(expectedStep.getX(), expectedStep.getZ()) : 0.0;
+        double dx = target.getX() - curPos.getX();
+        double dz = target.getZ() - curPos.getZ();
+        Vector vel = new Vector(dx, expectedY, dz);
+        double velHoriz = Math.hypot(dx, dz);
+        double maxHoriz = Math.max(0.8, expectedHoriz * 1.8);
+        if (velHoriz > maxHoriz && velHoriz > 1e-6) {
+            double scale = maxHoriz / velHoriz;
+            vel.setX(dx * scale);
+            vel.setZ(dz * scale);
+        }
+        return vel;
+    }
+
+    @SuppressWarnings({"deprecation", "removal"})
+    private static void teleportRetainingPassengers(RideableMinecart cart, Location loc) {
+        if (cart == null || loc == null) return;
+        try {
+            cart.teleport(loc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+        } catch (LinkageError ignored) {
+            cart.teleport(loc);
+        }
     }
 
     private void playMovingSound(Location at, double progress) {
@@ -539,7 +599,7 @@ public final class CinematicTransitTask {
                 Location tpLoc = stopLoc.clone();
                 tpLoc.setYaw(cur.getYaw());
                 tpLoc.setPitch(cur.getPitch());
-                c.teleport(tpLoc);
+                teleportRetainingPassengers(c, tpLoc);
             }
         }
         freezeAll();

@@ -14,6 +14,7 @@ import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
+import io.papermc.paper.entity.TeleportFlag;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Location;
@@ -562,12 +563,13 @@ public class ContinuingRideAndConsistTest {
     }
 
     @Test
-    @DisplayName("CinematicTransitTask.tick 應保留原車 yaw/pitch、使用標準 teleport（自動保留乘客）且禁止逆向倒車")
+    @DisplayName("CinematicTransitTask.tick 平時應平滑追蹤不強制傳送，落後超過門檻與到站時應保留乘客與原車朝向傳送")
+    @SuppressWarnings({"deprecation", "removal"})
     void testTickPreservesYawPitchAndPreventsReverseVelocity() throws Exception {
         TestEnv env = createEnv();
 
         CartState cartState = new CartState();
-        cartState.loc = new Location(env.world, 0, 64, 0, 135.0f, -10.0f);
+        cartState.loc = new Location(env.world, 0, 64.0625, 0, 135.0f, -10.0f);
         RideableMinecart cart = stubCart(cartState);
         Player p = stubPlayer(UUID.randomUUID(), "P", cart);
         cartState.passengers.add(p);
@@ -576,15 +578,41 @@ public class ContinuingRideAndConsistTest {
                 env.plugin, cart, p, env.stopA, env.line, TravelDirection.FORWARD);
         task.beginMove();
 
-        // 人為把車廂往前推過頭，使 delta 與 expectedStep 反向 (delta.dot(expectedStep) <= 0)
-        cartState.loc = new Location(env.world, 0.25, 64, 0, 135.0f, -10.0f);
+        // 1. 微小誤差（<= 1.2 格）時不強制 teleport，且平軌 Y 速度維持 0（避免 0.0625 高度差造成上下抖動）
         task.tick();
+        assertNull(cartState.lastTeleportLoc, "誤差在容許範圍內時不應每 tick 強制傳送");
+        assertEquals(0.0, cartState.velocity.getY(), 1e-6, "平軌追蹤不應產生 Y 軸下壓抖動");
 
-        assertNotNull(cartState.lastTeleportLoc);
+        // 2. 卡在彎道或障礙物導致落後 > 1.2 格時，應強制傳送脫困並保留乘客與朝向
+        cartState.loc = new Location(env.world, -3.0, 64.0625, 0, 135.0f, -10.0f);
+        task.tick();
+        assertNotNull(cartState.lastTeleportLoc, "落後超過門檻時應強制傳送脫困");
         assertEquals(135.0f, cartState.lastTeleportLoc.getYaw(), 1e-4f);
         assertEquals(-10.0f, cartState.lastTeleportLoc.getPitch(), 1e-4f);
-        assertNull(cartState.lastTeleportFlags);
-        assertTrue(cartState.velocity.getX() > 0.0, "不應施加負 X 倒車速度");
+        assertNotNull(cartState.lastTeleportFlags);
+        assertEquals(TeleportFlag.EntityState.RETAIN_PASSENGERS, cartState.lastTeleportFlags[0]);
+
+        // 3. 到站停靠時應保留乘客傳送至月台
+        cartState.lastTeleportLoc = null;
+        cartState.lastTeleportFlags = null;
+        task.arrive();
+        assertNotNull(cartState.lastTeleportLoc, "到站時應強制傳送對齊月台");
+        assertNotNull(cartState.lastTeleportFlags);
+        assertEquals(TeleportFlag.EntityState.RETAIN_PASSENGERS, cartState.lastTeleportFlags[0]);
+    }
+
+    @Test
+    @DisplayName("CinematicTransitTask.computeTrackingVelocity 應保留路徑坡度 Y 而不受鐵軌 0.0625 高度差影響")
+    void testTrackingVelocityPreservesExpectedYWithoutPressingDown() throws Exception {
+        TestEnv env = createEnv();
+        Location cur = new Location(env.world, 10.0, 64.0625, 5.0);
+        Location target = new Location(env.world, 10.4, 64.0, 5.0);
+        Vector expectedStep = new Vector(0.3, 0.0, 0.0);
+
+        Vector vel = CinematicTransitTask.computeTrackingVelocity(cur, target, expectedStep);
+        assertEquals(0.4, vel.getX(), 1e-6);
+        assertEquals(0.0, vel.getY(), 1e-6);
+        assertEquals(0.0, vel.getZ(), 1e-6);
     }
 
     @Test
