@@ -1,0 +1,114 @@
+package com.avery.atrain.web;
+
+import com.avery.atrain.model.Line;
+import com.avery.atrain.model.Stop;
+import com.avery.atrain.sign.SignDirectionMode;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.xml.sax.InputSource;
+
+import javax.imageio.ImageIO;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.StringReader;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+public class StationSignboardGeneratorTest {
+
+    @Test
+    @DisplayName("去程與回程看板應正確解析上下站、終點方向與生成合法 DotGothic16 SVG")
+    void testForwardAndReturnSignboardSvg() throws Exception {
+        Stop s1 = new Stop("noob_hub", "NOOB車站", "world");
+        Stop s2 = new Stop("red_clay", "紅土大陸站", "world");
+        Stop s3 = new Stop("star_sea", "星海站", "world");
+        Stop s4 = new Stop("rock_forest", "巖林站", "world");
+        Stop s5 = new Stop("main_city", "主城站", "world");
+        s3.setReturnGoldBlocks(List.of("10,64,10"));
+
+        Line line = new Line("noob_line", "NOOB車站線");
+        line.setColor("#00BD5E");
+        line.setStopIds(List.of("noob_hub", "red_clay", "star_sea", "rock_forest", "main_city"));
+
+        Map<String, Stop> stopMap = Map.of(
+                s1.getId(), s1,
+                s2.getId(), s2,
+                s3.getId(), s3,
+                s4.getId(), s4,
+                s5.getId(), s5
+        );
+
+        StationSignboardGenerator generator = new StationSignboardGenerator();
+
+        // 去程
+        var forwardData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.FORWARD, null, null);
+        assertEquals("星海站", forwardData.stationName());
+        assertEquals("Star Sea Station", forwardData.englishSubtitle());
+        assertEquals("第一月台", forwardData.platformLabel());
+        assertEquals("主城站", forwardData.directionTarget());
+        assertEquals("紅土大陸站", forwardData.prevStopName());
+        assertEquals("巖林站", forwardData.nextStopName());
+        assertEquals("NOOB車站線", forwardData.lineName());
+        assertEquals("#00BD5E", forwardData.lineColorHex());
+
+        String forwardSvg = generator.generateSvg(forwardData);
+        Document forwardDoc = parseXml(forwardSvg);
+        Element root = forwardDoc.getDocumentElement();
+        assertEquals("svg", root.getTagName());
+        assertEquals("1200", root.getAttribute("width"));
+        assertEquals("560", root.getAttribute("height"));
+        assertTrue(forwardSvg.contains("DotGothic16"));
+        assertTrue(forwardSvg.contains("星海站"));
+        assertTrue(forwardSvg.contains("Star Sea Station"));
+        assertTrue(forwardSvg.contains("主城站"));
+        assertTrue(forwardSvg.contains("紅土大陸站"));
+        assertTrue(forwardSvg.contains("巖林站"));
+
+        // 回程（有獨立回程金磚 -> 第二月台）
+        var returnData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.RETURN, null, null);
+        assertEquals("第二月台", returnData.platformLabel());
+        assertEquals("NOOB車站", returnData.directionTarget());
+        assertEquals("巖林站", returnData.prevStopName());
+        assertEquals("紅土大陸站", returnData.nextStopName());
+
+        String returnSvg = generator.generateSvg(returnData);
+        parseXml(returnSvg);
+        assertTrue(returnSvg.contains("第二月台"));
+        assertTrue(returnSvg.contains("NOOB車站"));
+    }
+
+    @Test
+    @DisplayName("應生成 384x256 (2x3 地圖繪原生解析度) 合法 PNG 且特殊字元需正確 XML 跳脫")
+    void testPngGenerationAndXmlEscaping() throws Exception {
+        Stop s1 = new Stop("a&b_<1>", "§a中央 & <總站>", "world");
+        Line line = new Line("dark", "深夜線");
+        line.setColor("#111111");
+        line.setStopIds(List.of("a&b_<1>"));
+
+        StationSignboardGenerator generator = new StationSignboardGenerator();
+        var data = generator.resolveDataOffline(s1, line, Map.of(s1.getId(), s1), SignDirectionMode.FORWARD, null, null);
+
+        String svg = generator.generateSvg(data);
+        parseXml(svg);
+        assertTrue(svg.contains("中央 &amp; &lt;總站&gt;"));
+        assertTrue(svg.contains("fill=\"#FFFFFF\""), "深色路線條文字應自動切換為白色確保對比度");
+
+        byte[] pngBytes = generator.generatePng(data, null);
+        assertTrue(pngBytes.length > 100);
+        BufferedImage img = ImageIO.read(new ByteArrayInputStream(pngBytes));
+        assertNotNull(img);
+        assertEquals(StationSignboardGenerator.MAP_PNG_WIDTH, img.getWidth());
+        assertEquals(StationSignboardGenerator.MAP_PNG_HEIGHT, img.getHeight());
+    }
+
+    private static Document parseXml(String xml) throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+    }
+}

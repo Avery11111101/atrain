@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -46,6 +47,7 @@ public class WebMapServer {
 
     private final AtrainPlugin plugin;
     private final SvgMapGenerator svgGenerator;
+    private final StationSignboardGenerator signboardGenerator;
     private final AtomicLong version = new AtomicLong(1L);
     private final Object lifecycleLock = new Object();
     private final Object cacheLock = new Object();
@@ -63,6 +65,7 @@ public class WebMapServer {
     public WebMapServer(AtrainPlugin plugin) {
         this.plugin = plugin;
         this.svgGenerator = new SvgMapGenerator(plugin);
+        this.signboardGenerator = new StationSignboardGenerator(plugin);
     }
 
     /**
@@ -88,6 +91,7 @@ public class WebMapServer {
 
                 httpServer.createContext("/", ex -> dispatch(ex, this::handleIndex));
                 httpServer.createContext("/map.svg", ex -> dispatch(ex, this::handleMapSvg));
+                httpServer.createContext("/sign/", ex -> dispatch(ex, this::handleSignEndpoint));
                 httpServer.createContext("/api/stations", ex -> dispatch(ex, this::handleApiStations));
                 httpServer.createContext("/api/version", ex -> dispatch(ex, this::handleApiVersion));
 
@@ -265,6 +269,123 @@ public class WebMapServer {
         sendText(exchange, 200, "image/svg+xml; charset=utf-8", bundle.svg());
     }
 
+    private void handleSignEndpoint(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendText(exchange, 405, "text/plain; charset=utf-8", "405 Method Not Allowed");
+            return;
+        }
+        String path = requestPath(exchange);
+        if (path == null || !path.startsWith("/sign/")) {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
+            return;
+        }
+        String filePart = path.substring("/sign/".length());
+        boolean isSvg = filePart.endsWith(".svg");
+        boolean isPng = filePart.endsWith(".png");
+        if ((!isSvg && !isPng) || filePart.length() <= 4) {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
+            return;
+        }
+        String rawStopId = filePart.substring(0, filePart.length() - 4);
+        String stopId = URLDecoder.decode(rawStopId, StandardCharsets.UTF_8);
+        Map<String, String> query = parseQueryParams(exchange.getRequestURI() != null ? exchange.getRequestURI().getRawQuery() : null);
+
+        MapSnapshot snapshot = obtainCurrentSnapshot();
+        Map<String, Stop> stopMap = new HashMap<>();
+        for (StationNode node : snapshot.nodes()) {
+            stopMap.put(node.stop().getId(), node.stop());
+        }
+        Stop stop = stopMap.get(stopId);
+        if (stop == null) {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Station Not Found");
+            return;
+        }
+
+        com.avery.atrain.sign.SignDirectionMode mode = com.avery.atrain.sign.SignDirectionMode.fromString(query.get("dir"));
+        if (mode == com.avery.atrain.sign.SignDirectionMode.AUTO) {
+            mode = com.avery.atrain.sign.SignDirectionMode.FORWARD;
+        }
+        Line targetLine = resolveSignboardLine(stop, snapshot.lines(), mode, query.get("line"));
+        StationSignboardGenerator.SignboardData data = signboardGenerator.resolveDataOffline(
+                stop,
+                targetLine,
+                stopMap,
+                mode,
+                query.get("platform"),
+                query.get("subtitle")
+        );
+
+        if (isSvg) {
+            String svg = signboardGenerator.generateSvg(data);
+            sendText(exchange, 200, "image/svg+xml; charset=utf-8", svg);
+        } else {
+            byte[] png = signboardGenerator.generatePng(data);
+            sendBytes(exchange, 200, "image/png", png);
+        }
+    }
+
+    private MapSnapshot obtainCurrentSnapshot() {
+        long currentVersion = version.get();
+        MapSnapshot snapshot = cachedSnapshot;
+        if (snapshot == null || snapshot.fallback() || snapshot.version() != currentVersion) {
+            snapshot = obtainSnapshotSafely(currentVersion);
+            if (!snapshot.fallback() && version.get() == snapshot.version()) {
+                cachedSnapshot = snapshot;
+            }
+        }
+        return snapshot;
+    }
+
+    private static Line resolveSignboardLine(
+            Stop stop,
+            List<Line> lines,
+            com.avery.atrain.sign.SignDirectionMode mode,
+            String explicitLineId
+    ) {
+        if (lines == null || lines.isEmpty()) {
+            return null;
+        }
+        if (explicitLineId != null && !explicitLineId.isBlank()) {
+            for (Line l : lines) {
+                if (explicitLineId.equals(l.getId())) {
+                    return l;
+                }
+            }
+        }
+        String preferredId = (mode == com.avery.atrain.sign.SignDirectionMode.RETURN && stop.getReturnLineId() != null)
+                ? stop.getReturnLineId()
+                : stop.getDisplayLineId();
+        if (preferredId != null) {
+            for (Line l : lines) {
+                if (preferredId.equals(l.getId()) && l.getStopIds() != null && l.getStopIds().contains(stop.getId())) {
+                    return l;
+                }
+            }
+        }
+        for (Line l : lines) {
+            if (l.getStopIds() != null && l.getStopIds().contains(stop.getId())) {
+                return l;
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, String> parseQueryParams(String rawQuery) {
+        Map<String, String> params = new HashMap<>();
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return params;
+        }
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                String key = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
+                String val = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+                params.put(key, val);
+            }
+        }
+        return params;
+    }
+
     private void handleApiStations(HttpExchange exchange) throws IOException {
         if (!"/api/stations".equals(requestPath(exchange))) {
             sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
@@ -291,7 +412,10 @@ public class WebMapServer {
     }
 
     private static void sendText(HttpExchange exchange, int status, String contentType, String body) throws IOException {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        sendBytes(exchange, status, contentType, body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void sendBytes(HttpExchange exchange, int status, String contentType, byte[] bytes) throws IOException {
         Headers headers = exchange.getResponseHeaders();
         headers.set("Content-Type", contentType);
         headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -490,6 +614,10 @@ public class WebMapServer {
         copy.setFlatFare(src.getFlatFare());
         copy.setFarePerBlock(src.getFarePerBlock());
         copy.setLineIds(new ArrayList<>(src.getLineIds()));
+        copy.setDisplayLineId(src.getDisplayLineId());
+        copy.setReturnLineId(src.getReturnLineId());
+        copy.setInfoPrev(src.getInfoPrev());
+        copy.setInfoNext(src.getInfoNext());
         copy.setGoldBlocks(src.getGoldBlocks());
         copy.setReturnGoldBlocks(src.getReturnGoldBlocks());
         return copy;

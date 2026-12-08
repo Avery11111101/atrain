@@ -31,10 +31,13 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 - 瀏覽器開啟 `/` 即可檢視互動式 SVG 路網圖（支援縮放、拖曳、點擊站點查看詳情），並提供 `/map.svg` SVG 向量圖輸出
 - 站點或路線異動時自動更新地圖快取
 
-### 雙向車站看板系統
+### 雙向車站看板系統（支援 SVG／ImageFrame 2×3 地圖繪）
 - 放置告示牌並於第 1 行輸入 `[atrain]` 或 `[車站]`、第 2 行輸入站點 ID（第 3 行可選填 `auto` / `forward` / `return`），或使用指令綁定即可建立看板
 - 依告示牌所在月台自動辨識去程與回程，即時顯示所屬路線、上一站、目前站別與下一站
 - 右鍵點擊看板可查看站點上下站與票價資訊；站點資料變更時自動同步刷新看板內容
+- **SVG／2×3 地圖繪車站看板（選配 ImageFrame）**：
+  - 透過 `/train sign image <stopId> [forward|return]`（或 `svg`）匯出採用像素風字體（`DotGothic16`）的標準 1200×560 SVG 看板至 `plugins/atrain/signs-svg/`
+  - 內建 Web 伺服器同步提供 `/sign/<stopId>.svg` 與 `/sign/<stopId>.png`（384×256 原生 2×3 地圖繪解析度），可搭配 **ImageFrame** 插件執行 `/imageframe create <名稱> <PNG網址> 3 2` 直接於月台布置 2×3 地圖畫框看板（可將自訂 `.ttf`/`.otf` 像素字體放至 `plugins/atrain/fonts/` 供 PNG 渲染使用）
 
 ### 玩家自訂車站與票價系統（選配 Vault）
 - 具備 `atrain.station.own` 權限的玩家可建立並管理個人車站（受防破壞保護，僅站主與管理員可編輯拆除）
