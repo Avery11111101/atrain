@@ -209,6 +209,21 @@ public class GuiListener implements Listener {
             }
             case 12 -> prompt(player, ChatInputManager.Type.STOP_NAME, stopId, "stop.name_prompt",
                     Map.of("name", stop.getDisplayName()));
+            case GuiSlots.STATION_ENGLISH_NAME -> {
+                if (isPlainRightClick(event) || isShiftRightClick(event)) {
+                    stop.setEnglishName("");
+                    plugin.getDataStore().save();
+                    if (plugin.getStationSignManager() != null) {
+                        plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+                    }
+                    TextUtil.send(player, lang(player, "stop.english_name_cleared", Map.of("stop", stop.getDisplayName())));
+                    gui.openStationEdit(player, stopId);
+                } else {
+                    String curEng = stop.getEnglishName().isBlank() ? "-" : stop.getEnglishName();
+                    prompt(player, ChatInputManager.Type.STOP_ENGLISH_NAME, stopId, "stop.english_name_prompt",
+                            Map.of("name", curEng));
+                }
+            }
             case 16 -> {
                 if (!player.hasPermission("atrain.station.edit")) {
                     TextUtil.send(player, lang(player, "error.no_permission"));

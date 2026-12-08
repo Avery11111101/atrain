@@ -22,6 +22,8 @@ import java.util.UUID;
 public class Stop {
     private String id;
     private String displayName;
+    /** 英文站名（選填；看板生圖時若為空則不顯示） */
+    private String englishName = "";
     private String world;
     /** 金磚座標（打包 long，避免高頻 contains 時的字串分配） */
     private final Set<Long> goldBlockKeys = new LinkedHashSet<>();
@@ -76,6 +78,8 @@ public class Stop {
     public void setId(String id) { this.id = id; }
     public String getDisplayName() { return displayName; }
     public void setDisplayName(String displayName) { this.displayName = displayName; }
+    public String getEnglishName() { return englishName != null ? englishName : ""; }
+    public void setEnglishName(String englishName) { this.englishName = englishName != null ? englishName.trim() : ""; }
     public String getWorld() { return world; }
     public void setWorld(String world) { this.world = world; }
     public List<String> getGoldBlocks() {

@@ -31,10 +31,13 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 - 瀏覽器開啟 `/` 即可檢視互動式 SVG 路網圖（支援縮放、拖曳、點擊站點查看詳情），並提供 `/map.svg` SVG 向量圖輸出
 - 站點或路線異動時自動更新地圖快取
 
-### 雙向車站看板系統
+### 雙向車站看板系統（支援 SVG／ImageFrame 2×3 地圖繪）
 - 放置告示牌並於第 1 行輸入 `[atrain]` 或 `[車站]`、第 2 行輸入站點 ID（第 3 行可選填 `auto` / `forward` / `return`），或使用指令綁定即可建立看板
 - 依告示牌所在月台自動辨識去程與回程，即時顯示所屬路線、上一站、目前站別與下一站
 - 右鍵點擊看板可查看站點上下站與票價資訊；站點資料變更時自動同步刷新看板內容
+- **SVG／2×3 地圖繪車站看板（選配 ImageFrame）**：
+  - 透過 `/train sign image <stopId> [forward|return]`（或 `svg`）匯出採用像素風字體（`DotGothic16`）的標準 1200×560 SVG 看板至 `plugins/atrain/signs-svg/`
+  - 內建 Web 伺服器同步提供 `/sign/<stopId>.svg` 與 `/sign/<stopId>.png`（384×256 原生 2×3 地圖繪解析度），可搭配 **ImageFrame** 插件執行 `/imageframe create <名稱> <PNG網址> 3 2` 直接於月台布置 2×3 地圖畫框看板（可將自訂 `.ttf`/`.otf` 像素字體放至 `plugins/atrain/fonts/` 供 PNG 渲染使用）
 
 ### 玩家自訂車站與票價系統（選配 Vault）
 - 具備 `atrain.station.own` 權限的玩家可建立並管理個人車站（受防破壞保護，僅站主與管理員可編輯拆除）
@@ -65,7 +68,7 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 | `/train stops` | 站點列表 |
 | `/train web [reload]` | 查詢線上 SVG 路線圖網址，或清除重整地圖快取（`reload` 限管理員） |
 | `/train sign <bind\|unbind\|refresh>` | 綁定、解除綁定或重新整理車站告示牌看板 |
-| `/train station <public\|allow\|disallow\|fare\|info>` | 設定車站公開/白名單存取、票價模式與查詢車站資訊 |
+| `/train station <public\|allow\|disallow\|fare\|english\|info>` | 設定車站公開/白名單存取、票價、英文站名與查詢車站資訊 |
 | `/train version` | 查詢目前與最新版本及動態發布日誌 |
 | `/train update [check\|download] [release\|beta\|auto]` | 檢查與下載最新版本（自動下載至 plugins 目錄並置換舊版 Jar） |
 | `/train reload` | 重新載入（管理員） |
@@ -112,6 +115,9 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 | `web-map.host` | 網頁伺服器監聽位址 | `"0.0.0.0"` |
 | `web-map.port` | 網頁伺服器埠號 | `8765` |
 | `web-map.title` | 網頁路線圖標題 | `"Atrain 鐵路路線圖"` |
+| `signboard.font-file` | 看板 PNG 優先使用的自訂字型檔名（置於 `plugins/atrain/fonts/`） | `""` |
+| `signboard.font-family` | 看板首選字型名稱（套用於 SVG 與 PNG 系統字型搜尋） | `"DotGothic16"` |
+| `signboard.svg-use-google-fonts` | SVG 是否載入 Google Fonts `DotGothic16` 樣式 | `true` |
 | `economy.enabled` | 車資扣款與經濟系統整合開關 | `true` |
 | `economy.pay-station-owner` | 私人車站票價收益自動存入站主帳戶 | `true` |
 
@@ -137,3 +143,10 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 ## 玩家教學
 
 完整搭車與建站說明見 [docx/玩家教學.md](docx/玩家教學.md)。遊戲內亦可 `/train gui` → 教學指南。
+
+## 字型出處與授權聲明（SIL OFL 1.1）
+
+本專案車站看板功能所使用／隨附之開源字型皆依據 **SIL Open Font License 1.1 (OFL-1.1)** 授權使用與分發（完整授權條文隨附於 [src/main/resources/fonts/OFL.txt](src/main/resources/fonts/OFL.txt)）：
+
+- **DotGothic16** — Copyright 2020 The DotGothic16 Project Authors / Fontworks Inc.（[GitHub](https://github.com/fontworks-fonts/DotGothic16)｜[OFL-1.1 許可證](https://github.com/fontworks-fonts/DotGothic16?tab=OFL-1.1-1-ov-file#)）
+- **Fusion Pixel Font（縫合像素字體，`fusion-pixel-12px-proportional-zh_tw.ttf`）** — Copyright (c) 2022, TakWolf（[GitHub](https://github.com/TakWolf/fusion-pixel-font)｜SIL OFL 1.1）

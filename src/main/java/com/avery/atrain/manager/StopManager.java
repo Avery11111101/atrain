@@ -288,6 +288,9 @@ public class StopManager {
         if (primary.getDisplayName().equals(primary.getId()) && !other.getDisplayName().equals(other.getId())) {
             primary.setDisplayName(other.getDisplayName());
         }
+        if (primary.getEnglishName().isBlank() && !other.getEnglishName().isBlank()) {
+            primary.setEnglishName(other.getEnglishName());
+        }
         if (!other.getAdminInfo().isBlank()) {
             if (primary.getAdminInfo().isBlank()) {
                 primary.setAdminInfo(other.getAdminInfo());

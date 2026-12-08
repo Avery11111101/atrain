@@ -8,6 +8,7 @@ public final class GuiSlots {
   public static final int PREV_PAGE = 45;
   public static final int NEXT_PAGE = 53;
 
+  public static final int STATION_ENGLISH_NAME = 13;
   public static final int STATION_SIGN_HINT = 37;
   public static final int STATION_PUBLIC_TOGGLE = 41;
   public static final int STATION_FARE_MODE = 42;

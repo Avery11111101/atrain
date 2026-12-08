@@ -10,6 +10,8 @@ import com.avery.atrain.sign.StationSign;
 import com.avery.atrain.util.SpeedBlockInteract;
 import com.avery.atrain.util.TextUtil;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
@@ -23,6 +25,11 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.event.block.SignChangeEvent;
 
+import java.io.File;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -323,7 +330,103 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                     sendLang(sender, lang, "sign.refreshed_all");
                 }
             }
+            case "image", "svg" -> handleSignImageCommand(sender, args, lang, signMgr, stopMgr);
             default -> sendLang(sender, lang, "sign.usage");
+        }
+    }
+
+    private void handleSignImageCommand(
+            CommandSender sender,
+            String[] args,
+            LanguageManager lang,
+            com.avery.atrain.sign.StationSignManager signMgr,
+            com.avery.atrain.manager.StopManager stopMgr
+    ) {
+        Stop stop = null;
+        SignDirectionMode mode = SignDirectionMode.FORWARD;
+        if (args.length >= 3) {
+            SignDirectionMode maybeMode = parseSignDirectionMode(args[2]);
+            if (maybeMode != null && stopMgr.getStop(args[2]) == null) {
+                mode = (maybeMode == SignDirectionMode.RETURN) ? SignDirectionMode.RETURN : SignDirectionMode.FORWARD;
+            } else {
+                stop = stopMgr.getStop(args[2]);
+                if (stop == null) {
+                    sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                    return;
+                }
+            }
+        }
+        if (stop == null) {
+            if (!(sender instanceof Player p)) {
+                sender.sendMessage(TextUtil.component("§c請指定站點 ID：/train sign image <stopId> [forward|return]"));
+                return;
+            }
+            stop = signMgr.findNearestStop(p.getLocation(), 32.0);
+            if (stop == null) {
+                TextUtil.send(p, "<red>附近 32 格內找不到任何車站，請指定站點 ID。");
+                return;
+            }
+        }
+        if (sender instanceof Player p
+                && !p.hasPermission("atrain.sign.edit")
+                && !stopMgr.canManageStop(p, stop)) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
+        if (args.length >= 4) {
+            SignDirectionMode explicitMode = parseSignDirectionMode(args[3]);
+            if (explicitMode == null) {
+                sender.sendMessage(TextUtil.component("§c無效的方向參數，請使用 forward 或 return。"));
+                return;
+            }
+            mode = (explicitMode == SignDirectionMode.RETURN) ? SignDirectionMode.RETURN : SignDirectionMode.FORWARD;
+        }
+
+        String dirParam = (mode == SignDirectionMode.RETURN) ? "return" : "forward";
+        var generator = new com.avery.atrain.web.StationSignboardGenerator(plugin);
+        var data = generator.resolveData(stop, mode, null, null);
+        String svg = generator.generateSvg(data);
+
+        File outDir = new File(plugin.getDataFolder(), "signs-svg");
+        if (!outDir.exists()) {
+            outDir.mkdirs();
+        }
+        String safeFileId = stop.getId().replaceAll("[^A-Za-z0-9_\\-]", "_");
+        File outFile = new File(outDir, safeFileId + "_" + dirParam + ".svg");
+        try {
+            Files.writeString(outFile.toPath(), svg, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            sender.sendMessage(TextUtil.component("§c寫入 SVG 檔案失敗：" + e.getMessage()));
+            return;
+        }
+
+        String dirLabel = (mode == SignDirectionMode.RETURN) ? "回程" : "去程";
+        sender.sendMessage(TextUtil.component("§a已生成車站看板 SVG（§f" + TextUtil.escapePlain(data.stationName())
+                + "§a / " + dirLabel + "）：§7plugins/atrain/signs-svg/" + outFile.getName()));
+
+        var webServer = plugin.getWebMapServer();
+        if (webServer != null && webServer.isRunning()) {
+            String host = resolveWebHost();
+            int port = webServer.getPort();
+            String encodedId = URLEncoder.encode(stop.getId(), StandardCharsets.UTF_8).replace("+", "%20");
+            String svgUrl = "http://" + host + ":" + port + "/sign/" + encodedId + ".svg?dir=" + dirParam;
+            String pngUrl = "http://" + host + ":" + port + "/sign/" + encodedId + ".png?dir=" + dirParam;
+            String ifCmd = "/imageframe create " + safeFileId + "_" + dirParam + " " + pngUrl + " 3 2";
+
+            sender.sendMessage(TextUtil.component("§7SVG 預覽: §b" + svgUrl)
+                    .clickEvent(ClickEvent.openUrl(svgUrl))
+                    .hoverEvent(HoverEvent.showText(TextUtil.component("§e點擊開啟 SVG 看板預覽"))));
+            sender.sendMessage(TextUtil.component("§7PNG (2×3): §b" + pngUrl)
+                    .clickEvent(ClickEvent.openUrl(pngUrl))
+                    .hoverEvent(HoverEvent.showText(TextUtil.component("§e點擊開啟 384×256 PNG 地圖繪"))));
+
+            boolean hasImageFrame = Bukkit.getPluginManager().isPluginEnabled("ImageFrame");
+            String prefix = hasImageFrame ? "§a[ImageFrame] 點此套用 2×3 地圖繪指令: §f" : "§e[可選 ImageFrame] 2×3 布置指令: §f";
+            sender.sendMessage(TextUtil.component(prefix + ifCmd)
+                    .clickEvent(ClickEvent.suggestCommand(ifCmd))
+                    .hoverEvent(HoverEvent.showText(TextUtil.component("§e點擊填入指令到聊天框"))));
+        } else {
+            sender.sendMessage(TextUtil.component("§e提示：目前 Web 伺服器未啟動，僅輸出本機 SVG 檔案；啟用 web-map 後即可搭配 ImageFrame 透過 URL 載入 2×3 地圖繪。"));
         }
     }
 
@@ -366,7 +469,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             return;
         }
         String sub = args[1].toLowerCase(Locale.ROOT);
-        if (!List.of("public", "allow", "disallow", "fare", "info").contains(sub)) {
+        if (!List.of("public", "allow", "disallow", "fare", "english", "info").contains(sub)) {
             sendLang(sender, lang, "station.cmd_usage");
             return;
         }
@@ -466,6 +569,32 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 sendLang(sender, lang, "station.fare_updated", Map.of(
                         "stop", TextUtil.escapePlain(stop.getDisplayName()),
                         "fare", formatFareText(sender, lang, stop)));
+            }
+            case "english" -> {
+                if (args.length < 4) {
+                    sendLang(sender, lang, "station.english_usage");
+                    return;
+                }
+                String value = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length)).trim();
+                if (value.isEmpty() || "-".equals(value) || "clear".equalsIgnoreCase(value)) {
+                    stop.setEnglishName("");
+                    plugin.getDataStore().save();
+                    invalidateWebCache();
+                    if (plugin.getStationSignManager() != null) {
+                        plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+                    }
+                    sendLang(sender, lang, "stop.english_name_cleared",
+                            Map.of("stop", TextUtil.escapePlain(stop.getDisplayName())));
+                } else {
+                    stop.setEnglishName(value);
+                    plugin.getDataStore().save();
+                    invalidateWebCache();
+                    if (plugin.getStationSignManager() != null) {
+                        plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+                    }
+                    sendLang(sender, lang, "stop.english_name_set",
+                            Map.of("name", TextUtil.escapePlain(stop.getEnglishName())));
+                }
             }
             case "info" -> sendStationInfo(sender, lang, stop);
         }
@@ -737,9 +866,9 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 case "web" -> sender.hasPermission("atrain.admin")
                         ? filter(List.of("reload"), args[1]) : List.of();
                 case "sign" -> canUseSignCommand(sender)
-                        ? filter(List.of("bind", "unbind", "refresh"), args[1]) : List.of();
+                        ? filter(List.of("bind", "unbind", "refresh", "image", "svg"), args[1]) : List.of();
                 case "station" -> canUseStationCommand(sender)
-                        ? filter(List.of("public", "allow", "disallow", "fare", "info"), args[1]) : List.of();
+                        ? filter(List.of("public", "allow", "disallow", "fare", "english", "info"), args[1]) : List.of();
                 case "line" -> (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))
                         ? filter(List.of("fare"), args[1]) : List.of();
                 default -> List.of();
@@ -751,10 +880,10 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if ("update".equals(root) && "download".equals(sub) && sender.hasPermission("atrain.admin")) {
                 return filter(List.of("release", "beta", "auto"), args[2]);
             }
-            if ("sign".equals(root) && ("bind".equals(sub) || "refresh".equals(sub)) && canUseSignCommand(sender)) {
+            if ("sign".equals(root) && ("bind".equals(sub) || "refresh".equals(sub) || "image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
                 return filter(accessibleStopIds(sender, "sign"), args[2]);
             }
-            if ("station".equals(root) && List.of("public", "allow", "disallow", "fare", "info").contains(sub)
+            if ("station".equals(root) && List.of("public", "allow", "disallow", "fare", "english", "info").contains(sub)
                     && canUseStationCommand(sender)) {
                 return filter(accessibleStopIds(sender, "station"), args[2]);
             }
@@ -773,12 +902,16 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if ("sign".equals(root) && "bind".equals(sub) && canUseSignCommand(sender)) {
                 return filter(List.of("auto", "forward", "return"), args[3]);
             }
+            if ("sign".equals(root) && ("image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
+                return filter(List.of("forward", "return"), args[3]);
+            }
             if ("station".equals(root) && canUseStationCommand(sender)) {
                 return switch (sub) {
                     case "public" -> filter(List.of("true", "false"), args[3]);
                     case "allow" -> filter(onlinePlayerNames(), args[3]);
                     case "disallow" -> filter(allowedPlayerNames(sender, args[2]), args[3]);
                     case "fare" -> filter(List.of("free", "flat", "per_block"), args[3]);
+                    case "english" -> filter(List.of("clear", "-"), args[3]);
                     default -> List.of();
                 };
             }

@@ -10,6 +10,7 @@ public class ChatInputManager {
 
     public enum Type {
         STOP_NAME,
+        STOP_ENGLISH_NAME,
         STOP_INFO_PREV,
         STOP_INFO_NEXT,
         STOP_KEY_STATION,

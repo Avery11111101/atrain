@@ -122,4 +122,51 @@ public class WebMapServerTest {
             server.stop();
         }
     }
+
+    @Test
+    @DisplayName("WebMapServer 應提供車站看板 SVG 與 2x3 PNG 端點並驗證 404/405 邊界")
+    void testStationSignboardEndpoints() throws Exception {
+        Stop s1 = new Stop("star_sea", "星海站", "world");
+        s1.addGoldBlock(0, 64, 0);
+        Stop s2 = new Stop("main_city", "主城站", "world");
+        s2.addGoldBlock(100, 64, 0);
+        Line line = new Line("noob_line", "NOOB車站線");
+        line.setColor("#00BD5E");
+        line.setStopIds(List.of("star_sea", "main_city"));
+
+        WebMapServer server = new WebMapServer(null);
+        server.start("127.0.0.1", 0, "Signboard Test");
+        server.preloadSnapshotForTest(List.of(s1, s2), List.of(line), null, true);
+        int port = server.getPort();
+
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            String base = "http://127.0.0.1:" + port;
+
+            HttpResponse<String> svgRes = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/sign/star_sea.svg?dir=forward")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, svgRes.statusCode());
+            assertTrue(svgRes.headers().firstValue("Content-Type").orElse("").contains("image/svg+xml"));
+            assertTrue(svgRes.body().contains("星海站"));
+            assertTrue(svgRes.body().contains("DotGothic16"));
+
+            HttpResponse<byte[]> pngRes = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/sign/star_sea.png?dir=forward")).GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, pngRes.statusCode());
+            assertTrue(pngRes.headers().firstValue("Content-Type").orElse("").contains("image/png"));
+            assertTrue(pngRes.body().length > 100);
+
+            assertEquals(404, client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/sign/not_exist.svg")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertEquals(405, client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/sign/star_sea.png"))
+                            .POST(HttpRequest.BodyPublishers.ofString("ignored"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode());
+        } finally {
+            server.stop();
+        }
+    }
 }
