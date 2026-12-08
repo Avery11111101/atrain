@@ -23,8 +23,10 @@ import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,22 +48,29 @@ public class StationSignboardGenerator {
     private static final int SVG_WIDTH = 1200;
     private static final int SVG_HEIGHT = 560;
     private static final String DEFAULT_LINE_COLOR = "#00BD5E";
+    private static final String BUNDLED_FONT_RESOURCE = "/fonts/fusion-pixel-12px-proportional-zh_tw.ttf";
 
     private static final Pattern LEGACY_HEX_PATTERN = Pattern.compile("[§&]x(?:[§&][0-9a-fA-F]){6}", Pattern.CASE_INSENSITIVE);
     private static final Pattern HASH_HEX_PATTERN = Pattern.compile("[§&]#[0-9a-fA-F]{6}", Pattern.CASE_INSENSITIVE);
     private static final Pattern LEGACY_CODE_PATTERN = Pattern.compile("[§&][0-9a-fA-Fk-oK-OrRxX]");
-    private static final Pattern ASCII_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_\\-\\s]+$");
 
     private static final List<String> PREFERRED_FONT_FAMILIES = List.of(
             "DotGothic16",
+            "Fusion Pixel 12px Proportional zh_tw",
             "Fusion Pixel 12px Proportional TC",
             "Unifont",
             "Noto Sans CJK TC",
             "Noto Sans TC",
             "PingFang TC",
             "Microsoft JhengHei",
+            "PMingLiU",
+            "SimHei",
+            "WenQuanYi Micro Hei",
             Font.SANS_SERIF
     );
+
+    private static volatile Font cachedBundledFont;
+    private static volatile boolean bundledFontLoaded = false;
 
     private final AtrainPlugin plugin;
 
@@ -176,7 +185,7 @@ public class StationSignboardGenerator {
 
         String subtitle = (subtitleOverride != null && !subtitleOverride.isBlank())
                 ? stripColorCodes(subtitleOverride)
-                : formatSubtitle(stop.getId());
+                : "";
 
         String platformLabel;
         if (platformOverride != null && !platformOverride.isBlank()) {
@@ -218,8 +227,9 @@ public class StationSignboardGenerator {
         if (data == null) {
             return "";
         }
+        boolean hasSubtitle = data.englishSubtitle() != null && !data.englishSubtitle().isBlank();
         int titleFontSize = computeScaledFontSize(data.stationName(), 148, 5, 76);
-        int subtitleFontSize = computeScaledFontSize(data.englishSubtitle(), 52, 18, 28);
+        int subtitleFontSize = hasSubtitle ? computeScaledFontSize(data.englishSubtitle(), 52, 18, 28) : 0;
         int destFontSize = computeScaledFontSize(data.directionTarget(), 24, 4, 16);
         int prevFontSize = computeScaledFontSize(data.prevStopName(), 48, 5, 28);
         int lineFontSize = computeScaledFontSize(data.lineName(), 48, 6, 28);
@@ -236,10 +246,10 @@ public class StationSignboardGenerator {
         sb.append("    <style>\n");
         sb.append("      @import url('https://fonts.googleapis.com/css2?family=DotGothic16&amp;display=swap');\n");
         sb.append("      .cjk {\n");
-        sb.append("        font-family: 'DotGothic16', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Sans CJK TC', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;\n");
+        sb.append("        font-family: 'DotGothic16', 'Fusion Pixel 12px Proportional zh_tw', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Sans CJK TC', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;\n");
         sb.append("      }\n");
         sb.append("      .mono {\n");
-        sb.append("        font-family: 'DotGothic16', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;\n");
+        sb.append("        font-family: 'DotGothic16', 'Fusion Pixel 12px Proportional zh_tw', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;\n");
         sb.append("      }\n");
         sb.append("    </style>\n");
         sb.append("  </defs>\n\n");
@@ -253,14 +263,17 @@ public class StationSignboardGenerator {
                 .append(escapeXml(data.platformLabel())).append("</text>\n\n");
 
         // Main station title
-        sb.append("  <text x=\"600\" y=\"276\" text-anchor=\"middle\" font-size=\"").append(titleFontSize)
+        int titleY = hasSubtitle ? 276 : 296;
+        sb.append("  <text x=\"600\" y=\"").append(titleY).append("\" text-anchor=\"middle\" font-size=\"").append(titleFontSize)
                 .append("\" font-weight=\"700\" letter-spacing=\"10\" fill=\"#000000\" class=\"cjk\">")
                 .append(escapeXml(data.stationName())).append("</text>\n\n");
 
-        // English subtitle
-        sb.append("  <text x=\"600\" y=\"365\" text-anchor=\"middle\" font-size=\"").append(subtitleFontSize)
-                .append("\" fill=\"#000000\" class=\"mono\">")
-                .append(escapeXml(data.englishSubtitle())).append("</text>\n\n");
+        // Optional subtitle (only rendered when explicitly provided)
+        if (hasSubtitle) {
+            sb.append("  <text x=\"600\" y=\"365\" text-anchor=\"middle\" font-size=\"").append(subtitleFontSize)
+                    .append("\" fill=\"#000000\" class=\"mono\">")
+                    .append(escapeXml(data.englishSubtitle())).append("</text>\n\n");
+        }
 
         // Bottom-right direction pill
         sb.append("  <rect x=\"976\" y=\"314\" width=\"152\" height=\"102\" rx=\"28\" ry=\"28\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"3.5\" />\n");
@@ -326,7 +339,8 @@ public class StationSignboardGenerator {
             g.setStroke(new BasicStroke(border));
             g.drawRect(border / 2, border / 2, MAP_PNG_WIDTH - border, MAP_PNG_HEIGHT - border);
 
-            Font baseFont = loadBaseFont(customFontDir);
+            List<Font> fontChain = loadFontChain(customFontDir);
+            boolean hasSubtitle = data.englishSubtitle() != null && !data.englishSubtitle().isBlank();
 
             // Top grey semi-ellipse platform tab
             g.setColor(new Color(0xA6, 0xA6, 0xA6));
@@ -337,18 +351,21 @@ public class StationSignboardGenerator {
             g.fill(new Arc2D.Double(tabX, tabTop, tabW, tabH, 180, 180, Arc2D.CHORD));
 
             g.setColor(Color.BLACK);
-            drawCenteredText(g, baseFont, Font.PLAIN, (float) (68 * sy), data.platformLabel(),
+            drawCenteredText(g, fontChain, Font.PLAIN, (float) (68 * sy), data.platformLabel(),
                     MAP_PNG_WIDTH / 2.0f, (float) (82 * sy));
 
             // Main station title
             int titleSize = computeScaledFontSize(data.stationName(), 148, 5, 76);
-            drawCenteredText(g, baseFont, Font.BOLD, (float) (titleSize * sy), data.stationName(),
-                    MAP_PNG_WIDTH / 2.0f, (float) (276 * sy));
+            float titleY = (float) ((hasSubtitle ? 276 : 296) * sy);
+            drawCenteredText(g, fontChain, Font.BOLD, (float) (titleSize * sy), data.stationName(),
+                    MAP_PNG_WIDTH / 2.0f, titleY);
 
-            // English subtitle
-            int subSize = computeScaledFontSize(data.englishSubtitle(), 52, 18, 28);
-            drawCenteredText(g, baseFont, Font.PLAIN, (float) (subSize * sy), data.englishSubtitle(),
-                    MAP_PNG_WIDTH / 2.0f, (float) (365 * sy));
+            // Optional subtitle
+            if (hasSubtitle) {
+                int subSize = computeScaledFontSize(data.englishSubtitle(), 52, 18, 28);
+                drawCenteredText(g, fontChain, Font.PLAIN, (float) (subSize * sy), data.englishSubtitle(),
+                        MAP_PNG_WIDTH / 2.0f, (float) (365 * sy));
+            }
 
             // Bottom-right direction pill
             double pillX = 976 * sx;
@@ -364,9 +381,9 @@ public class StationSignboardGenerator {
             g.draw(pill);
 
             float pillCenterX = (float) (1052 * sx);
-            drawCenteredText(g, baseFont, Font.PLAIN, (float) (24 * sy), "往", pillCenterX, (float) (354 * sy));
+            drawCenteredText(g, fontChain, Font.PLAIN, (float) (24 * sy), "往", pillCenterX, (float) (354 * sy));
             int destSize = computeScaledFontSize(data.directionTarget(), 24, 4, 16);
-            drawCenteredText(g, baseFont, Font.PLAIN, (float) (destSize * sy), data.directionTarget(),
+            drawCenteredText(g, fontChain, Font.PLAIN, (float) (destSize * sy), data.directionTarget(),
                     pillCenterX, (float) (392 * sy));
 
             // Bottom colored line bar
@@ -388,12 +405,12 @@ public class StationSignboardGenerator {
             );
             g.fillPolygon(leftArrow);
             int prevSize = computeScaledFontSize(data.prevStopName(), 48, 5, 28);
-            drawLeftText(g, baseFont, Font.PLAIN, (float) (prevSize * sy), data.prevStopName(),
+            drawLeftText(g, fontChain, Font.PLAIN, (float) (prevSize * sy), data.prevStopName(),
                     (float) (120 * sx), (float) (498 * sy));
 
             // Center line name
             int lineSize = computeScaledFontSize(data.lineName(), 48, 6, 28);
-            drawCenteredText(g, baseFont, Font.PLAIN, (float) (lineSize * sy), data.lineName(),
+            drawCenteredText(g, fontChain, Font.PLAIN, (float) (lineSize * sy), data.lineName(),
                     (float) (580 * sx), (float) (498 * sy));
 
             // Right-of-center arrow
@@ -404,7 +421,7 @@ public class StationSignboardGenerator {
             );
             g.fillPolygon(rightArrow);
             int nextSize = computeScaledFontSize(data.nextStopName(), 48, 5, 28);
-            drawLeftText(g, baseFont, Font.PLAIN, (float) (nextSize * sy), data.nextStopName(),
+            drawLeftText(g, fontChain, Font.PLAIN, (float) (nextSize * sy), data.nextStopName(),
                     (float) (892 * sx), (float) (498 * sy));
         } finally {
             g.dispose();
@@ -415,7 +432,11 @@ public class StationSignboardGenerator {
         return baos.toByteArray();
     }
 
-    private Font loadBaseFont(Path customFontDir) {
+    static List<Font> loadFontChain(Path customFontDir) {
+        List<Font> chain = new ArrayList<>();
+        GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
+
+        // 1. 自訂字型目錄（plugins/atrain/fonts/*.ttf|*.otf）優先載入
         if (customFontDir != null && Files.isDirectory(customFontDir)) {
             try (Stream<Path> files = Files.list(customFontDir)) {
                 List<Path> fontFiles = files
@@ -428,33 +449,127 @@ public class StationSignboardGenerator {
                         .toList();
                 for (Path fontFile : fontFiles) {
                     try {
-                        return Font.createFont(Font.TRUETYPE_FONT, fontFile.toFile());
+                        Font loaded = Font.createFont(Font.TRUETYPE_FONT, fontFile.toFile());
+                        ge.registerFont(loaded);
+                        chain.add(loaded);
                     } catch (Exception ignored) {}
                 }
             } catch (IOException ignored) {}
         }
 
-        Set<String> available = Set.of(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+        // 2. 插件內建像素字型（繁體中文開箱即用，避免無頭 Linux/Docker 伺服器出現方框）
+        Font bundled = getBundledFont();
+        if (bundled != null) {
+            chain.add(bundled);
+        }
+
+        // 3. 系統已安裝之像素／CJK 字型作為回退
+        Set<String> available = Set.of(ge.getAvailableFontFamilyNames());
         for (String family : PREFERRED_FONT_FAMILIES) {
             if (available.contains(family)) {
-                return new Font(family, Font.PLAIN, 16);
+                chain.add(new Font(family, Font.PLAIN, 16));
             }
         }
-        return new Font(Font.SANS_SERIF, Font.PLAIN, 16);
+
+        if (chain.isEmpty()) {
+            chain.add(new Font(Font.SANS_SERIF, Font.PLAIN, 16));
+        }
+        return chain;
     }
 
-    private static void drawCenteredText(Graphics2D g, Font baseFont, int style, float size, String text, float cx, float baselineY) {
-        Font font = baseFont.deriveFont(style, Math.max(8.0f, size));
-        g.setFont(font);
-        FontMetrics fm = g.getFontMetrics();
-        int width = fm.stringWidth(text);
-        g.drawString(text, cx - width / 2.0f, baselineY);
+    private static Font getBundledFont() {
+        if (bundledFontLoaded) {
+            return cachedBundledFont;
+        }
+        synchronized (StationSignboardGenerator.class) {
+            if (bundledFontLoaded) {
+                return cachedBundledFont;
+            }
+            try (InputStream in = StationSignboardGenerator.class.getResourceAsStream(BUNDLED_FONT_RESOURCE)) {
+                if (in != null) {
+                    Font loaded = Font.createFont(Font.TRUETYPE_FONT, in);
+                    GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(loaded);
+                    cachedBundledFont = loaded;
+                }
+            } catch (Exception ignored) {
+            } finally {
+                bundledFontLoaded = true;
+            }
+            return cachedBundledFont;
+        }
     }
 
-    private static void drawLeftText(Graphics2D g, Font baseFont, int style, float size, String text, float x, float baselineY) {
-        Font font = baseFont.deriveFont(style, Math.max(8.0f, size));
-        g.setFont(font);
-        g.drawString(text, x, baselineY);
+    private record TextRun(String text, Font font) {}
+
+    private static Font resolveFontForCodePoint(List<Font> fontChain, int codePoint, int style, float size) {
+        float effectiveSize = Math.max(8.0f, size);
+        for (Font base : fontChain) {
+            if (base != null && base.canDisplay(codePoint)) {
+                return base.deriveFont(style, effectiveSize);
+            }
+        }
+        for (Font sysFont : GraphicsEnvironment.getLocalGraphicsEnvironment().getAllFonts()) {
+            if (sysFont.canDisplay(codePoint)) {
+                return sysFont.deriveFont(style, effectiveSize);
+            }
+        }
+        return fontChain.get(0).deriveFont(style, effectiveSize);
+    }
+
+    private static List<TextRun> splitFontRuns(List<Font> fontChain, int style, float size, String text) {
+        List<TextRun> runs = new ArrayList<>();
+        if (text == null || text.isEmpty()) {
+            return runs;
+        }
+        StringBuilder current = new StringBuilder();
+        Font currentFont = null;
+        int i = 0;
+        while (i < text.length()) {
+            int cp = text.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            Font matched = resolveFontForCodePoint(fontChain, cp, style, size);
+            if (currentFont != null && !currentFont.equals(matched)) {
+                runs.add(new TextRun(current.toString(), currentFont));
+                current.setLength(0);
+            }
+            currentFont = matched;
+            current.appendCodePoint(cp);
+            i += charCount;
+        }
+        if (!current.isEmpty() && currentFont != null) {
+            runs.add(new TextRun(current.toString(), currentFont));
+        }
+        return runs;
+    }
+
+    private static void drawCenteredText(Graphics2D g, List<Font> fontChain, int style, float size, String text, float cx, float baselineY) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        List<TextRun> runs = splitFontRuns(fontChain, style, size, text);
+        float totalWidth = 0.0f;
+        for (TextRun run : runs) {
+            FontMetrics fm = g.getFontMetrics(run.font());
+            totalWidth += fm.stringWidth(run.text());
+        }
+        float cursorX = cx - totalWidth / 2.0f;
+        for (TextRun run : runs) {
+            g.setFont(run.font());
+            g.drawString(run.text(), cursorX, baselineY);
+            cursorX += g.getFontMetrics(run.font()).stringWidth(run.text());
+        }
+    }
+
+    private static void drawLeftText(Graphics2D g, List<Font> fontChain, int style, float size, String text, float x, float baselineY) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        float cursorX = x;
+        for (TextRun run : splitFontRuns(fontChain, style, size, text)) {
+            g.setFont(run.font());
+            g.drawString(run.text(), cursorX, baselineY);
+            cursorX += g.getFontMetrics(run.font()).stringWidth(run.text());
+        }
     }
 
     private String resolveDirectionTarget(Stop stop, Line line, Map<String, Stop> stopMap, boolean isReturn, String fallbackNext) {
@@ -511,31 +626,6 @@ public class StationSignboardGenerator {
         Color c = parseHexColor(hex);
         double luminance = (0.299 * c.getRed() + 0.587 * c.getGreen() + 0.114 * c.getBlue()) / 255.0;
         return luminance < 0.30;
-    }
-
-    static String formatSubtitle(String stopId) {
-        if (stopId == null || stopId.isBlank()) {
-            return "Station";
-        }
-        String trimmed = stopId.trim();
-        if (!ASCII_ID_PATTERN.matcher(trimmed).matches()) {
-            return trimmed;
-        }
-        String[] parts = trimmed.split("[_\\-\\s]+");
-        StringBuilder sb = new StringBuilder();
-        for (String part : parts) {
-            if (part.isEmpty()) continue;
-            if (!sb.isEmpty()) sb.append(' ');
-            sb.append(Character.toUpperCase(part.charAt(0)));
-            if (part.length() > 1) {
-                sb.append(part.substring(1).toLowerCase(Locale.ROOT));
-            }
-        }
-        String formatted = sb.toString();
-        if (!formatted.toLowerCase(Locale.ROOT).endsWith("station")) {
-            formatted = formatted + " Station";
-        }
-        return formatted;
     }
 
     private static int computeScaledFontSize(String text, int baseSize, int thresholdChars, int minSize) {

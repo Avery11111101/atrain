@@ -45,10 +45,10 @@ public class StationSignboardGeneratorTest {
 
         StationSignboardGenerator generator = new StationSignboardGenerator();
 
-        // 去程
+        // 去程（預設不顯示自動生成的英文副標題，避免出現 Stop 01a4e45b Station）
         var forwardData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.FORWARD, null, null);
         assertEquals("星海站", forwardData.stationName());
-        assertEquals("Star Sea Station", forwardData.englishSubtitle());
+        assertEquals("", forwardData.englishSubtitle());
         assertEquals("第一月台", forwardData.platformLabel());
         assertEquals("主城站", forwardData.directionTarget());
         assertEquals("紅土大陸站", forwardData.prevStopName());
@@ -64,10 +64,15 @@ public class StationSignboardGeneratorTest {
         assertEquals("560", root.getAttribute("height"));
         assertTrue(forwardSvg.contains("DotGothic16"));
         assertTrue(forwardSvg.contains("星海站"));
-        assertTrue(forwardSvg.contains("Star Sea Station"));
+        assertFalse(forwardSvg.contains("Star Sea Station"));
         assertTrue(forwardSvg.contains("主城站"));
         assertTrue(forwardSvg.contains("紅土大陸站"));
         assertTrue(forwardSvg.contains("巖林站"));
+
+        // 明確指定副標題時應正常顯示
+        var customSubData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.FORWARD, null, "Star Sea Station");
+        assertEquals("Star Sea Station", customSubData.englishSubtitle());
+        assertTrue(generator.generateSvg(customSubData).contains("Star Sea Station"));
 
         // 回程（有獨立回程金磚 -> 第二月台）
         var returnData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.RETURN, null, null);
@@ -104,6 +109,17 @@ public class StationSignboardGeneratorTest {
         assertNotNull(img);
         assertEquals(StationSignboardGenerator.MAP_PNG_WIDTH, img.getWidth());
         assertEquals(StationSignboardGenerator.MAP_PNG_HEIGHT, img.getHeight());
+
+        // 確認內建繁體中文像素字型鏈能顯示常見看板文字（不缺字變成方框）
+        var fontChain = StationSignboardGenerator.loadFontChain(null);
+        assertFalse(fontChain.isEmpty());
+        String sampleText = "第一月台第二月台星海站紅土大陸站巖林站主城站NOOB車站線往起點終點";
+        for (int i = 0; i < sampleText.length(); ) {
+            int cp = sampleText.codePointAt(i);
+            boolean supported = fontChain.stream().anyMatch(f -> f.canDisplay(cp));
+            assertTrue(supported, "字元應至少由字型鏈中一個字型支援: " + new String(Character.toChars(cp)));
+            i += Character.charCount(cp);
+        }
     }
 
     private static Document parseXml(String xml) throws Exception {
