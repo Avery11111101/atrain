@@ -68,7 +68,7 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 | `/train stops` | 站點列表 |
 | `/train web [reload]` | 查詢線上 SVG 路線圖網址，或清除重整地圖快取（`reload` 限管理員） |
 | `/train sign <bind\|unbind\|refresh>` | 綁定、解除綁定或重新整理車站告示牌看板 |
-| `/train station <public\|allow\|disallow\|fare\|info>` | 設定車站公開/白名單存取、票價模式與查詢車站資訊 |
+| `/train station <public\|allow\|disallow\|fare\|english\|info>` | 設定車站公開/白名單存取、票價、英文站名與查詢車站資訊 |
 | `/train version` | 查詢目前與最新版本及動態發布日誌 |
 | `/train update [check\|download] [release\|beta\|auto]` | 檢查與下載最新版本（自動下載至 plugins 目錄並置換舊版 Jar） |
 | `/train reload` | 重新載入（管理員） |

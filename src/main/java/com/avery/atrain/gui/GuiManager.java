@@ -427,6 +427,12 @@ public class GuiManager {
                 .name(msg(player, "gui.station_edit.info_current"))
                 .lore(msg(player, "gui.station_edit.info_current_lore", safePh(Map.of("name", stop.getDisplayName()))))
                 .build());
+        String engDisplay = stop.getEnglishName().isBlank() ? "-" : stop.getEnglishName();
+        inv.setItem(GuiSlots.STATION_ENGLISH_NAME, new ItemBuilder(Material.BOOK)
+                .name(msg(player, "gui.station_edit.english_name"))
+                .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.english_name_lore",
+                        safePh(Map.of("name", engDisplay))))
+                .build());
         if (hasNext) {
             inv.setItem(14, new ItemBuilder(Material.ARROW)
                     .name(msg(player, "gui.station_edit.info_next"))

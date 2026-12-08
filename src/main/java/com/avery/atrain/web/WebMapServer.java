@@ -607,6 +607,7 @@ public class WebMapServer {
 
     private static Stop copyStop(Stop src) {
         Stop copy = new Stop(src.getId(), src.getDisplayName(), src.getWorld());
+        copy.setEnglishName(src.getEnglishName());
         copy.setOwnerUuid(src.getOwnerUuid());
         copy.setOwnerName(src.getOwnerName());
         copy.setPublicAccess(src.isPublicAccess());

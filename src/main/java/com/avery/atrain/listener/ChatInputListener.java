@@ -49,6 +49,7 @@ public class ChatInputListener implements Listener {
 
         switch (pending.type()) {
             case STOP_NAME -> applyStopName(player, pending, message);
+            case STOP_ENGLISH_NAME -> applyStopEnglishName(player, pending, message);
             case STOP_INFO_PREV -> applyInfoPrev(player, pending, message);
             case STOP_INFO_NEXT -> applyInfoNext(player, pending, message);
             case STOP_KEY_STATION -> applyKeyStation(player, pending, message);
@@ -164,6 +165,30 @@ public class ChatInputListener implements Listener {
             plugin.getStationSignManager().refreshSignsForStop(stop.getId());
         }
         saveAndFinish(player, pending, "stop.name_set", Map.of("name", stop.getDisplayName()));
+    }
+
+    private void applyStopEnglishName(Player player, ChatInputManager.Pending pending, String message) {
+        Stop stop = requireStop(player, pending);
+        if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
+        String trimmed = message.trim();
+        if (trimmed.isEmpty() || "-".equals(trimmed) || "clear".equalsIgnoreCase(trimmed)) {
+            stop.setEnglishName("");
+            if (plugin.getStationSignManager() != null) {
+                plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+            }
+            saveAndFinish(player, pending, "stop.english_name_cleared", Map.of("stop", stop.getDisplayName()));
+            return;
+        }
+        stop.setEnglishName(trimmed);
+        if (plugin.getStationSignManager() != null) {
+            plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+        }
+        saveAndFinish(player, pending, "stop.english_name_set", Map.of("name", stop.getEnglishName()));
     }
 
     private void applyInfoPrev(Player player, ChatInputManager.Pending pending, String message) {

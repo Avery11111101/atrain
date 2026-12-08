@@ -19,7 +19,6 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Polygon;
 import java.awt.RenderingHints;
 import java.awt.geom.Arc2D;
-import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -45,9 +44,9 @@ public class StationSignboardGenerator {
     /** 2×3 地圖繪原生高度（2 格 × 128 px） */
     public static final int MAP_PNG_HEIGHT = 256;
 
-    private static final int SVG_WIDTH = 1200;
-    private static final int SVG_HEIGHT = 560;
-    private static final String DEFAULT_LINE_COLOR = "#00BD5E";
+    private static final int SVG_WIDTH = 1000;
+    private static final int SVG_HEIGHT = 500;
+    private static final String DEFAULT_LINE_COLOR = "#09B579";
     private static final String BUNDLED_FONT_RESOURCE = "/fonts/fusion-pixel-12px-proportional-zh_tw.ttf";
 
     private static final Pattern LEGACY_HEX_PATTERN = Pattern.compile("[§&]x(?:[§&][0-9a-fA-F]){6}", Pattern.CASE_INSENSITIVE);
@@ -197,9 +196,12 @@ public class StationSignboardGenerator {
             stationName = stop.getId();
         }
 
-        String subtitle = (subtitleOverride != null && !subtitleOverride.isBlank())
-                ? stripColorCodes(subtitleOverride)
-                : "";
+        String subtitle;
+        if (subtitleOverride != null && !subtitleOverride.isBlank()) {
+            subtitle = stripColorCodes(subtitleOverride);
+        } else {
+            subtitle = stripColorCodes(stop.getEnglishName());
+        }
 
         String platformLabel;
         if (platformOverride != null && !platformOverride.isBlank()) {
@@ -235,14 +237,14 @@ public class StationSignboardGenerator {
     }
 
     /**
-     * 生成車站看板 SVG 字串（1200×560）。
+     * 生成車站看板 SVG 字串（1000×500）。
      */
     public String generateSvg(SignboardData data) {
         return generateSvg(data, resolveFontConfig());
     }
 
     /**
-     * 依指定字型設定生成車站看板 SVG 字串（1200×560）。
+     * 依指定字型設定生成車站看板 SVG 字串（1000×500）。
      */
     public String generateSvg(SignboardData data, SignboardFontConfig fontConfig) {
         if (data == null) {
@@ -252,11 +254,9 @@ public class StationSignboardGenerator {
         String preferredFamily = sanitizeFontFamily(cfg.fontFamily());
         boolean hasSubtitle = data.englishSubtitle() != null && !data.englishSubtitle().isBlank();
         int titleFontSize = computeScaledFontSize(data.stationName(), 148, 5, 76);
-        int subtitleFontSize = hasSubtitle ? computeScaledFontSize(data.englishSubtitle(), 52, 18, 28) : 0;
-        int destFontSize = computeScaledFontSize(data.directionTarget(), 24, 4, 16);
-        int prevFontSize = computeScaledFontSize(data.prevStopName(), 48, 5, 28);
-        int lineFontSize = computeScaledFontSize(data.lineName(), 48, 6, 28);
-        int nextFontSize = computeScaledFontSize(data.nextStopName(), 48, 5, 28);
+        int subtitleFontSize = hasSubtitle ? computeScaledFontSize(data.englishSubtitle(), 46, 22, 24) : 0;
+        int nextFontSize = computeScaledFontSize(data.nextStopName(), 44, 5, 24);
+        int prevFontSize = computeScaledFontSize(data.prevStopName(), 44, 5, 24);
 
         String barColor = data.lineColorHex();
         String barTextColor = isDarkColor(barColor) ? "#FFFFFF" : "#000000";
@@ -281,52 +281,39 @@ public class StationSignboardGenerator {
         sb.append("    </style>\n");
         sb.append("  </defs>\n\n");
 
-        // White background & thick black outer border
-        sb.append("  <rect x=\"9\" y=\"9\" width=\"1182\" height=\"542\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"18\" />\n\n");
+        // White background & thick black border
+        sb.append("  <rect x=\"0\" y=\"0\" width=\"1000\" height=\"500\" fill=\"#FFFFFF\" />\n");
+        sb.append("  <rect x=\"6\" y=\"6\" width=\"988\" height=\"488\" fill=\"none\" stroke=\"#000000\" stroke-width=\"12\" />\n\n");
 
-        // Top grey semi-ellipse platform tab
-        sb.append("  <path d=\"M 288 18 A 312 96 0 0 0 912 18 Z\" fill=\"#A6A6A6\" />\n");
-        sb.append("  <text x=\"600\" y=\"82\" text-anchor=\"middle\" font-size=\"68\" fill=\"#000000\" class=\"cjk\">")
+        // Top gray semi-ellipse dome & platform title
+        sb.append("  <path d=\"M 225 12 A 275 96 0 0 0 775 12 Z\" fill=\"#A8A8A8\" />\n");
+        sb.append("  <text x=\"500\" y=\"72\" text-anchor=\"middle\" font-size=\"54\" font-weight=\"500\" letter-spacing=\"4\" fill=\"#000000\" class=\"cjk\">")
                 .append(escapeXml(data.platformLabel())).append("</text>\n\n");
 
-        // Main station title
-        int titleY = hasSubtitle ? 276 : 296;
-        sb.append("  <text x=\"600\" y=\"").append(titleY).append("\" text-anchor=\"middle\" font-size=\"").append(titleFontSize)
+        // Main station name
+        sb.append("  <text x=\"500\" y=\"252\" text-anchor=\"middle\" font-size=\"").append(titleFontSize)
                 .append("\" font-weight=\"700\" letter-spacing=\"10\" fill=\"#000000\" class=\"cjk\">")
                 .append(escapeXml(data.stationName())).append("</text>\n\n");
 
-        // Optional subtitle (only rendered when explicitly provided)
-        if (hasSubtitle) {
-            sb.append("  <text x=\"600\" y=\"365\" text-anchor=\"middle\" font-size=\"").append(subtitleFontSize)
-                    .append("\" fill=\"#000000\" class=\"mono\">")
-                    .append(escapeXml(data.englishSubtitle())).append("</text>\n\n");
-        }
+        // Directional line arrow pointing left & yellow center block
+        sb.append("  <polygon points=\"18,362 110,324 988,324 988,400 110,400\" fill=\"")
+                .append(escapeXml(barColor)).append("\" />\n");
+        sb.append("  <rect x=\"458\" y=\"324\" width=\"84\" height=\"76\" fill=\"#F8EC44\" />\n\n");
 
-        // Bottom-right direction pill
-        sb.append("  <rect x=\"976\" y=\"314\" width=\"152\" height=\"102\" rx=\"28\" ry=\"28\" fill=\"#FFFFFF\" stroke=\"#000000\" stroke-width=\"3.5\" />\n");
-        sb.append("  <text x=\"1052\" y=\"354\" text-anchor=\"middle\" font-size=\"24\" fill=\"#000000\" class=\"cjk\">往</text>\n");
-        sb.append("  <text x=\"1052\" y=\"392\" text-anchor=\"middle\" font-size=\"").append(destFontSize)
-                .append("\" fill=\"#000000\" class=\"cjk\">").append(escapeXml(data.directionTarget())).append("</text>\n\n");
-
-        // Bottom colored line bar
-        sb.append("  <rect x=\"18\" y=\"434\" width=\"1164\" height=\"94\" fill=\"").append(escapeXml(barColor)).append("\" />\n\n");
-
-        // Left arrow triangle & previous stop
-        sb.append("  <polygon points=\"18,481 104,434 104,528\" fill=\"").append(barTextColor).append("\" />\n");
-        sb.append("  <text x=\"120\" y=\"498\" text-anchor=\"start\" font-size=\"").append(prevFontSize)
-                .append("\" fill=\"").append(barTextColor).append("\" class=\"cjk\">")
-                .append(escapeXml(data.prevStopName())).append("</text>\n\n");
-
-        // Center line name
-        sb.append("  <text x=\"580\" y=\"498\" text-anchor=\"middle\" font-size=\"").append(lineFontSize)
-                .append("\" fill=\"").append(barTextColor).append("\" class=\"cjk\">")
-                .append(escapeXml(data.lineName())).append("</text>\n\n");
-
-        // Right-of-center arrow triangle & next stop
-        sb.append("  <polygon points=\"785,481 871,434 871,528\" fill=\"").append(barTextColor).append("\" />\n");
-        sb.append("  <text x=\"892\" y=\"498\" text-anchor=\"start\" font-size=\"").append(nextFontSize)
-                .append("\" fill=\"").append(barTextColor).append("\" class=\"cjk\">")
+        // Adjacent station names inside arrow (left = next stop in travel dir, right = prev stop)
+        sb.append("  <text x=\"130\" y=\"378\" text-anchor=\"start\" font-size=\"").append(nextFontSize)
+                .append("\" font-weight=\"500\" fill=\"").append(barTextColor).append("\" class=\"cjk\">")
                 .append(escapeXml(data.nextStopName())).append("</text>\n");
+        sb.append("  <text x=\"964\" y=\"378\" text-anchor=\"end\" font-size=\"").append(prevFontSize)
+                .append("\" font-weight=\"500\" fill=\"").append(barTextColor).append("\" class=\"cjk\">")
+                .append(escapeXml(data.prevStopName())).append("</text>\n");
+
+        // Optional English station name (hidden when not set)
+        if (hasSubtitle) {
+            sb.append("\n  <text x=\"500\" y=\"462\" text-anchor=\"middle\" font-size=\"").append(subtitleFontSize)
+                    .append("\" font-weight=\"500\" letter-spacing=\"1\" fill=\"#000000\" class=\"mono\">")
+                    .append(escapeXml(data.englishSubtitle())).append("</text>\n");
+        }
 
         sb.append("</svg>\n");
         return sb.toString();
@@ -365,10 +352,10 @@ public class StationSignboardGenerator {
             double sx = (double) MAP_PNG_WIDTH / SVG_WIDTH;
             double sy = (double) MAP_PNG_HEIGHT / SVG_HEIGHT;
 
-            // White background & outer black border
+            // White background & thick black border
             g.setColor(Color.WHITE);
             g.fillRect(0, 0, MAP_PNG_WIDTH, MAP_PNG_HEIGHT);
-            int border = Math.max(4, (int) Math.round(18 * Math.min(sx, sy)));
+            int border = Math.max(4, (int) Math.round(12 * Math.min(sx, sy)));
             g.setColor(Color.BLACK);
             g.setStroke(new BasicStroke(border));
             g.drawRect(border / 2, border / 2, MAP_PNG_WIDTH - border, MAP_PNG_HEIGHT - border);
@@ -376,87 +363,72 @@ public class StationSignboardGenerator {
             List<Font> fontChain = loadFontChain(customFontDir, fontConfig);
             boolean hasSubtitle = data.englishSubtitle() != null && !data.englishSubtitle().isBlank();
 
-            // Top grey semi-ellipse platform tab
-            g.setColor(new Color(0xA6, 0xA6, 0xA6));
-            int tabX = (int) Math.round(288 * sx);
-            int tabW = (int) Math.round(624 * sx);
+            // Top gray semi-ellipse dome & platform title
+            g.setColor(new Color(0xA8, 0xA8, 0xA8));
+            int tabX = (int) Math.round(225 * sx);
+            int tabW = (int) Math.round(550 * sx);
             int tabH = (int) Math.round(192 * sy);
-            int tabTop = border - tabH / 2;
+            int tabTop = (int) Math.round(12 * sy) - tabH / 2;
             g.fill(new Arc2D.Double(tabX, tabTop, tabW, tabH, 180, 180, Arc2D.CHORD));
 
             g.setColor(Color.BLACK);
-            drawCenteredText(g, fontChain, Font.PLAIN, (float) (68 * sy), data.platformLabel(),
-                    MAP_PNG_WIDTH / 2.0f, (float) (82 * sy));
+            drawCenteredText(g, fontChain, Font.PLAIN, (float) (54 * sy), data.platformLabel(),
+                    MAP_PNG_WIDTH / 2.0f, (float) (72 * sy));
 
-            // Main station title
+            // Main station name
             int titleSize = computeScaledFontSize(data.stationName(), 148, 5, 76);
-            float titleY = (float) ((hasSubtitle ? 276 : 296) * sy);
             drawCenteredText(g, fontChain, Font.BOLD, (float) (titleSize * sy), data.stationName(),
-                    MAP_PNG_WIDTH / 2.0f, titleY);
+                    MAP_PNG_WIDTH / 2.0f, (float) (252 * sy));
 
-            // Optional subtitle
-            if (hasSubtitle) {
-                int subSize = computeScaledFontSize(data.englishSubtitle(), 52, 18, 28);
-                drawCenteredText(g, fontChain, Font.PLAIN, (float) (subSize * sy), data.englishSubtitle(),
-                        MAP_PNG_WIDTH / 2.0f, (float) (365 * sy));
-            }
-
-            // Bottom-right direction pill
-            double pillX = 976 * sx;
-            double pillY = 314 * sy;
-            double pillW = 152 * sx;
-            double pillH = 102 * sy;
-            double pillArc = 28 * Math.min(sx, sy);
-            RoundRectangle2D pill = new RoundRectangle2D.Double(pillX, pillY, pillW, pillH, pillArc, pillArc);
-            g.setColor(Color.WHITE);
-            g.fill(pill);
-            g.setColor(Color.BLACK);
-            g.setStroke(new BasicStroke(Math.max(1.2f, (float) (3.5 * Math.min(sx, sy)))));
-            g.draw(pill);
-
-            float pillCenterX = (float) (1052 * sx);
-            drawCenteredText(g, fontChain, Font.PLAIN, (float) (24 * sy), "往", pillCenterX, (float) (354 * sy));
-            int destSize = computeScaledFontSize(data.directionTarget(), 24, 4, 16);
-            drawCenteredText(g, fontChain, Font.PLAIN, (float) (destSize * sy), data.directionTarget(),
-                    pillCenterX, (float) (392 * sy));
-
-            // Bottom colored line bar
+            // Directional line arrow pointing left
             Color barColor = parseHexColor(data.lineColorHex());
             Color barTextColor = isDarkColor(data.lineColorHex()) ? Color.WHITE : Color.BLACK;
-            int barX = border;
-            int barY = (int) Math.round(434 * sy);
-            int barW = MAP_PNG_WIDTH - border * 2;
-            int barH = (int) Math.round(94 * sy);
+            Polygon arrowBar = new Polygon(
+                    new int[]{
+                            (int) Math.round(18 * sx),
+                            (int) Math.round(110 * sx),
+                            (int) Math.round(988 * sx),
+                            (int) Math.round(988 * sx),
+                            (int) Math.round(110 * sx)
+                    },
+                    new int[]{
+                            (int) Math.round(362 * sy),
+                            (int) Math.round(324 * sy),
+                            (int) Math.round(324 * sy),
+                            (int) Math.round(400 * sy),
+                            (int) Math.round(400 * sy)
+                    },
+                    5
+            );
             g.setColor(barColor);
-            g.fillRect(barX, barY, barW, barH);
+            g.fillPolygon(arrowBar);
 
+            // Yellow center indicator block
+            g.setColor(new Color(0xF8, 0xEC, 0x44));
+            g.fillRect(
+                    (int) Math.round(458 * sx),
+                    (int) Math.round(324 * sy),
+                    (int) Math.round(84 * sx),
+                    (int) Math.round(76 * sy)
+            );
+
+            // Adjacent station names inside arrow
             g.setColor(barTextColor);
-            // Left arrow
-            Polygon leftArrow = new Polygon(
-                    new int[]{barX, (int) Math.round(104 * sx), (int) Math.round(104 * sx)},
-                    new int[]{barY + barH / 2, barY, barY + barH},
-                    3
-            );
-            g.fillPolygon(leftArrow);
-            int prevSize = computeScaledFontSize(data.prevStopName(), 48, 5, 28);
-            drawLeftText(g, fontChain, Font.PLAIN, (float) (prevSize * sy), data.prevStopName(),
-                    (float) (120 * sx), (float) (498 * sy));
-
-            // Center line name
-            int lineSize = computeScaledFontSize(data.lineName(), 48, 6, 28);
-            drawCenteredText(g, fontChain, Font.PLAIN, (float) (lineSize * sy), data.lineName(),
-                    (float) (580 * sx), (float) (498 * sy));
-
-            // Right-of-center arrow
-            Polygon rightArrow = new Polygon(
-                    new int[]{(int) Math.round(785 * sx), (int) Math.round(871 * sx), (int) Math.round(871 * sx)},
-                    new int[]{barY + barH / 2, barY, barY + barH},
-                    3
-            );
-            g.fillPolygon(rightArrow);
-            int nextSize = computeScaledFontSize(data.nextStopName(), 48, 5, 28);
+            int nextSize = computeScaledFontSize(data.nextStopName(), 44, 5, 24);
             drawLeftText(g, fontChain, Font.PLAIN, (float) (nextSize * sy), data.nextStopName(),
-                    (float) (892 * sx), (float) (498 * sy));
+                    (float) (130 * sx), (float) (378 * sy));
+
+            int prevSize = computeScaledFontSize(data.prevStopName(), 44, 5, 24);
+            drawRightText(g, fontChain, Font.PLAIN, (float) (prevSize * sy), data.prevStopName(),
+                    (float) (964 * sx), (float) (378 * sy));
+
+            // Optional English station name (hidden when not set)
+            if (hasSubtitle) {
+                int subSize = computeScaledFontSize(data.englishSubtitle(), 46, 22, 24);
+                g.setColor(Color.BLACK);
+                drawCenteredText(g, fontChain, Font.PLAIN, (float) (subSize * sy), data.englishSubtitle(),
+                        MAP_PNG_WIDTH / 2.0f, (float) (462 * sy));
+            }
         } finally {
             g.dispose();
         }
@@ -656,6 +628,23 @@ public class StationSignboardGenerator {
         }
     }
 
+    private static void drawRightText(Graphics2D g, List<Font> fontChain, int style, float size, String text, float rightX, float baselineY) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        List<TextRun> runs = splitFontRuns(fontChain, style, size, text);
+        float totalWidth = 0.0f;
+        for (TextRun run : runs) {
+            totalWidth += g.getFontMetrics(run.font()).stringWidth(run.text());
+        }
+        float cursorX = rightX - totalWidth;
+        for (TextRun run : runs) {
+            g.setFont(run.font());
+            g.drawString(run.text(), cursorX, baselineY);
+            cursorX += g.getFontMetrics(run.font()).stringWidth(run.text());
+        }
+    }
+
     private String resolveDirectionTarget(Stop stop, Line line, Map<String, Stop> stopMap, boolean isReturn, String fallbackNext) {
         if (line != null && line.getStopIds() != null && !line.getStopIds().isEmpty()) {
             if (line.isCircular()) {
@@ -702,7 +691,7 @@ public class StationSignboardGenerator {
         try {
             return Color.decode(hex);
         } catch (NumberFormatException e) {
-            return new Color(0x00, 0xBD, 0x5E);
+            return new Color(0x09, 0xB5, 0x79);
         }
     }
 

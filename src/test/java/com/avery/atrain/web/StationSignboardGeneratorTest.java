@@ -60,16 +60,23 @@ public class StationSignboardGeneratorTest {
         Document forwardDoc = parseXml(forwardSvg);
         Element root = forwardDoc.getDocumentElement();
         assertEquals("svg", root.getTagName());
-        assertEquals("1200", root.getAttribute("width"));
-        assertEquals("560", root.getAttribute("height"));
+        assertEquals("1000", root.getAttribute("width"));
+        assertEquals("500", root.getAttribute("height"));
         assertTrue(forwardSvg.contains("DotGothic16"));
         assertTrue(forwardSvg.contains("星海站"));
         assertFalse(forwardSvg.contains("Star Sea Station"));
-        assertTrue(forwardSvg.contains("主城站"));
+        assertTrue(forwardSvg.contains("#F8EC44"));
+        assertTrue(forwardSvg.contains("18,362 110,324 988,324 988,400 110,400"));
         assertTrue(forwardSvg.contains("紅土大陸站"));
         assertTrue(forwardSvg.contains("巖林站"));
 
-        // 明確指定副標題時應正常顯示
+        // 站點設定英文站名時應自動顯示於看板下方，未設定時不顯示該欄位
+        s3.setEnglishName("Star Sea");
+        var stopEngData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.FORWARD, null, null);
+        assertEquals("Star Sea", stopEngData.englishSubtitle());
+        assertTrue(generator.generateSvg(stopEngData).contains("Star Sea"));
+
+        // 明確指定副標題時應覆寫並正常顯示
         var customSubData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.FORWARD, null, "Star Sea Station");
         assertEquals("Star Sea Station", customSubData.englishSubtitle());
         assertTrue(generator.generateSvg(customSubData).contains("Star Sea Station"));
@@ -92,7 +99,8 @@ public class StationSignboardGeneratorTest {
         String returnSvg = generator.generateSvg(returnData);
         parseXml(returnSvg);
         assertTrue(returnSvg.contains("第二月台"));
-        assertTrue(returnSvg.contains("NOOB車站"));
+        assertTrue(returnSvg.contains("巖林站"));
+        assertTrue(returnSvg.contains("紅土大陸站"));
     }
 
     @Test

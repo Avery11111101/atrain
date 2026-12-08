@@ -469,7 +469,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             return;
         }
         String sub = args[1].toLowerCase(Locale.ROOT);
-        if (!List.of("public", "allow", "disallow", "fare", "info").contains(sub)) {
+        if (!List.of("public", "allow", "disallow", "fare", "english", "info").contains(sub)) {
             sendLang(sender, lang, "station.cmd_usage");
             return;
         }
@@ -569,6 +569,32 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 sendLang(sender, lang, "station.fare_updated", Map.of(
                         "stop", TextUtil.escapePlain(stop.getDisplayName()),
                         "fare", formatFareText(sender, lang, stop)));
+            }
+            case "english" -> {
+                if (args.length < 4) {
+                    sendLang(sender, lang, "station.english_usage");
+                    return;
+                }
+                String value = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length)).trim();
+                if (value.isEmpty() || "-".equals(value) || "clear".equalsIgnoreCase(value)) {
+                    stop.setEnglishName("");
+                    plugin.getDataStore().save();
+                    invalidateWebCache();
+                    if (plugin.getStationSignManager() != null) {
+                        plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+                    }
+                    sendLang(sender, lang, "stop.english_name_cleared",
+                            Map.of("stop", TextUtil.escapePlain(stop.getDisplayName())));
+                } else {
+                    stop.setEnglishName(value);
+                    plugin.getDataStore().save();
+                    invalidateWebCache();
+                    if (plugin.getStationSignManager() != null) {
+                        plugin.getStationSignManager().refreshSignsForStop(stop.getId());
+                    }
+                    sendLang(sender, lang, "stop.english_name_set",
+                            Map.of("name", TextUtil.escapePlain(stop.getEnglishName())));
+                }
             }
             case "info" -> sendStationInfo(sender, lang, stop);
         }
@@ -842,7 +868,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 case "sign" -> canUseSignCommand(sender)
                         ? filter(List.of("bind", "unbind", "refresh", "image", "svg"), args[1]) : List.of();
                 case "station" -> canUseStationCommand(sender)
-                        ? filter(List.of("public", "allow", "disallow", "fare", "info"), args[1]) : List.of();
+                        ? filter(List.of("public", "allow", "disallow", "fare", "english", "info"), args[1]) : List.of();
                 case "line" -> (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))
                         ? filter(List.of("fare"), args[1]) : List.of();
                 default -> List.of();
@@ -857,7 +883,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if ("sign".equals(root) && ("bind".equals(sub) || "refresh".equals(sub) || "image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
                 return filter(accessibleStopIds(sender, "sign"), args[2]);
             }
-            if ("station".equals(root) && List.of("public", "allow", "disallow", "fare", "info").contains(sub)
+            if ("station".equals(root) && List.of("public", "allow", "disallow", "fare", "english", "info").contains(sub)
                     && canUseStationCommand(sender)) {
                 return filter(accessibleStopIds(sender, "station"), args[2]);
             }
@@ -885,6 +911,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                     case "allow" -> filter(onlinePlayerNames(), args[3]);
                     case "disallow" -> filter(allowedPlayerNames(sender, args[2]), args[3]);
                     case "fare" -> filter(List.of("free", "flat", "per_block"), args[3]);
+                    case "english" -> filter(List.of("clear", "-"), args[3]);
                     default -> List.of();
                 };
             }

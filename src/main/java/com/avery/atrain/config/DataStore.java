@@ -115,6 +115,7 @@ public class DataStore {
             Stop stop = new Stop();
             stop.setId(id);
             stop.setDisplayName(ss.getString("display_name", id));
+            stop.setEnglishName(ss.getString("english_name", ""));
             stop.setWorld(ss.getString("world", "world"));
             stop.setLineIds(new ArrayList<>(ss.getStringList("lines")));
             stop.setDisplayLineId(ss.getString("display_line", null));
@@ -201,6 +202,7 @@ public class DataStore {
         for (Stop stop : stops.values()) {
             String path = "stops." + stop.getId();
             yaml.set(path + ".display_name", stop.getDisplayName());
+            yaml.set(path + ".english_name", stop.getEnglishName());
             yaml.set(path + ".world", stop.getWorld());
             yaml.set(path + ".lines", stop.getLineIds());
             yaml.set(path + ".display_line", stop.getDisplayLineId());
