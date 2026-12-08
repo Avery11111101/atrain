@@ -69,6 +69,20 @@ public class StationSignboardGenerator {
             Font.SANS_SERIF
     );
 
+    private static final String DEFAULT_FONT_FAMILY = "DotGothic16";
+    private static final Pattern SAFE_FONT_FAMILY_CHARS = Pattern.compile("[^A-Za-z0-9_\\-\\s\\u4E00-\\u9FFF]");
+
+    /**
+     * 看板字型設定（對應 config.yml 的 signboard 區段）。
+     */
+    public record SignboardFontConfig(
+            String fontFile,
+            String fontFamily,
+            boolean svgUseGoogleFonts
+    ) {
+        public static final SignboardFontConfig DEFAULT = new SignboardFontConfig("", DEFAULT_FONT_FAMILY, true);
+    }
+
     private static volatile Font cachedBundledFont;
     private static volatile boolean bundledFontLoaded = false;
 
@@ -221,12 +235,21 @@ public class StationSignboardGenerator {
     }
 
     /**
-     * 生成車站看板 SVG 字串（1200×560，採用 DotGothic16 像素風字體）。
+     * 生成車站看板 SVG 字串（1200×560）。
      */
     public String generateSvg(SignboardData data) {
+        return generateSvg(data, resolveFontConfig());
+    }
+
+    /**
+     * 依指定字型設定生成車站看板 SVG 字串（1200×560）。
+     */
+    public String generateSvg(SignboardData data, SignboardFontConfig fontConfig) {
         if (data == null) {
             return "";
         }
+        SignboardFontConfig cfg = (fontConfig != null) ? fontConfig : SignboardFontConfig.DEFAULT;
+        String preferredFamily = sanitizeFontFamily(cfg.fontFamily());
         boolean hasSubtitle = data.englishSubtitle() != null && !data.englishSubtitle().isBlank();
         int titleFontSize = computeScaledFontSize(data.stationName(), 148, 5, 76);
         int subtitleFontSize = hasSubtitle ? computeScaledFontSize(data.englishSubtitle(), 52, 18, 28) : 0;
@@ -244,12 +267,16 @@ public class StationSignboardGenerator {
                 .append("\" width=\"").append(SVG_WIDTH).append("\" height=\"").append(SVG_HEIGHT).append("\">\n");
         sb.append("  <defs>\n");
         sb.append("    <style>\n");
-        sb.append("      @import url('https://fonts.googleapis.com/css2?family=DotGothic16&amp;display=swap');\n");
+        if (cfg.svgUseGoogleFonts()) {
+            sb.append("      @import url('https://fonts.googleapis.com/css2?family=DotGothic16&amp;display=swap');\n");
+        }
+        String cjkFallback = "'" + preferredFamily + "', 'DotGothic16', 'Fusion Pixel 12px Proportional zh_tw', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Sans CJK TC', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+        String monoFallback = "'" + preferredFamily + "', 'DotGothic16', 'Fusion Pixel 12px Proportional zh_tw', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace";
         sb.append("      .cjk {\n");
-        sb.append("        font-family: 'DotGothic16', 'Fusion Pixel 12px Proportional zh_tw', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Sans CJK TC', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;\n");
+        sb.append("        font-family: ").append(cjkFallback).append(";\n");
         sb.append("      }\n");
         sb.append("      .mono {\n");
-        sb.append("        font-family: 'DotGothic16', 'Fusion Pixel 12px Proportional zh_tw', 'Fusion Pixel 12px Proportional TC', 'Unifont', 'Noto Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;\n");
+        sb.append("        font-family: ").append(monoFallback).append(";\n");
         sb.append("      }\n");
         sb.append("    </style>\n");
         sb.append("  </defs>\n\n");
@@ -312,13 +339,20 @@ public class StationSignboardGenerator {
         Path fontDir = (plugin != null && plugin.getDataFolder() != null)
                 ? plugin.getDataFolder().toPath().resolve("fonts")
                 : null;
-        return generatePng(data, fontDir);
+        return generatePng(data, fontDir, resolveFontConfig());
     }
 
     /**
      * 將看板資料渲染為 384×256 PNG 位元組陣列，並優先從指定目錄載入自訂像素字體（如 DotGothic16-Regular.ttf）。
      */
     public byte[] generatePng(SignboardData data, Path customFontDir) throws IOException {
+        return generatePng(data, customFontDir, resolveFontConfig());
+    }
+
+    /**
+     * 將看板資料依指定字型設定渲染為 384×256 PNG 位元組陣列。
+     */
+    public byte[] generatePng(SignboardData data, Path customFontDir, SignboardFontConfig fontConfig) throws IOException {
         if (data == null) {
             return new byte[0];
         }
@@ -339,7 +373,7 @@ public class StationSignboardGenerator {
             g.setStroke(new BasicStroke(border));
             g.drawRect(border / 2, border / 2, MAP_PNG_WIDTH - border, MAP_PNG_HEIGHT - border);
 
-            List<Font> fontChain = loadFontChain(customFontDir);
+            List<Font> fontChain = loadFontChain(customFontDir, fontConfig);
             boolean hasSubtitle = data.englishSubtitle() != null && !data.englishSubtitle().isBlank();
 
             // Top grey semi-ellipse platform tab
@@ -432,11 +466,53 @@ public class StationSignboardGenerator {
         return baos.toByteArray();
     }
 
+    private SignboardFontConfig resolveFontConfig() {
+        if (plugin == null) {
+            return SignboardFontConfig.DEFAULT;
+        }
+        var cfg = plugin.getConfig();
+        String fontFile = cfg.getString("signboard.font-file", "");
+        String fontFamily = sanitizeFontFamily(cfg.getString("signboard.font-family", DEFAULT_FONT_FAMILY));
+        boolean useGoogleFonts = cfg.getBoolean("signboard.svg-use-google-fonts", true);
+        return new SignboardFontConfig(fontFile == null ? "" : fontFile.trim(), fontFamily, useGoogleFonts);
+    }
+
+    private static String sanitizeFontFamily(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_FONT_FAMILY;
+        }
+        String cleaned = SAFE_FONT_FAMILY_CHARS.matcher(raw.trim()).replaceAll("").trim();
+        return cleaned.isEmpty() ? DEFAULT_FONT_FAMILY : cleaned;
+    }
+
     static List<Font> loadFontChain(Path customFontDir) {
+        return loadFontChain(customFontDir, SignboardFontConfig.DEFAULT);
+    }
+
+    static List<Font> loadFontChain(Path customFontDir, SignboardFontConfig fontConfig) {
+        SignboardFontConfig cfg = (fontConfig != null) ? fontConfig : SignboardFontConfig.DEFAULT;
         List<Font> chain = new ArrayList<>();
         GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
+        Set<String> available = Set.of(ge.getAvailableFontFamilyNames());
 
-        // 1. 自訂字型目錄（plugins/atrain/fonts/*.ttf|*.otf）優先載入
+        // 1. config.yml 指定之字型檔優先載入（plugins/atrain/fonts/<font-file>，阻擋路徑穿越）
+        Path preferredFontPath = null;
+        if (customFontDir != null && Files.isDirectory(customFontDir) && cfg.fontFile() != null && !cfg.fontFile().isBlank()) {
+            Path safeName = Path.of(cfg.fontFile().trim()).getFileName();
+            if (safeName != null) {
+                Path candidate = customFontDir.resolve(safeName).normalize();
+                if (candidate.startsWith(customFontDir.normalize()) && Files.isRegularFile(candidate)) {
+                    try {
+                        Font loaded = Font.createFont(Font.TRUETYPE_FONT, candidate.toFile());
+                        ge.registerFont(loaded);
+                        chain.add(loaded);
+                        preferredFontPath = candidate;
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+
+        // 2. 自訂字型目錄其餘字型（plugins/atrain/fonts/*.ttf|*.otf）
         if (customFontDir != null && Files.isDirectory(customFontDir)) {
             try (Stream<Path> files = Files.list(customFontDir)) {
                 List<Path> fontFiles = files
@@ -448,6 +524,9 @@ public class StationSignboardGenerator {
                         .sorted()
                         .toList();
                 for (Path fontFile : fontFiles) {
+                    if (preferredFontPath != null && fontFile.normalize().equals(preferredFontPath)) {
+                        continue;
+                    }
                     try {
                         Font loaded = Font.createFont(Font.TRUETYPE_FONT, fontFile.toFile());
                         ge.registerFont(loaded);
@@ -457,16 +536,21 @@ public class StationSignboardGenerator {
             } catch (IOException ignored) {}
         }
 
-        // 2. 插件內建像素字型（繁體中文開箱即用，避免無頭 Linux/Docker 伺服器出現方框）
+        // 3. 若服主於 config.yml 指定了系統已安裝的 font-family，則優先於內建字型
+        String configuredFamily = sanitizeFontFamily(cfg.fontFamily());
+        if (available.contains(configuredFamily)) {
+            chain.add(new Font(configuredFamily, Font.PLAIN, 16));
+        }
+
+        // 4. 插件內建像素字型（Fusion Pixel 12px Proportional zh_tw，SIL OFL 1.1）
         Font bundled = getBundledFont();
         if (bundled != null) {
             chain.add(bundled);
         }
 
-        // 3. 系統已安裝之像素／CJK 字型作為回退
-        Set<String> available = Set.of(ge.getAvailableFontFamilyNames());
+        // 5. 系統已安裝之像素／CJK 字型作為回退
         for (String family : PREFERRED_FONT_FAMILIES) {
-            if (available.contains(family)) {
+            if (!family.equals(configuredFamily) && available.contains(family)) {
                 chain.add(new Font(family, Font.PLAIN, 16));
             }
         }

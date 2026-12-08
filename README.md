@@ -115,6 +115,9 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 | `web-map.host` | 網頁伺服器監聽位址 | `"0.0.0.0"` |
 | `web-map.port` | 網頁伺服器埠號 | `8765` |
 | `web-map.title` | 網頁路線圖標題 | `"Atrain 鐵路路線圖"` |
+| `signboard.font-file` | 看板 PNG 優先使用的自訂字型檔名（置於 `plugins/atrain/fonts/`） | `""` |
+| `signboard.font-family` | 看板首選字型名稱（套用於 SVG 與 PNG 系統字型搜尋） | `"DotGothic16"` |
+| `signboard.svg-use-google-fonts` | SVG 是否載入 Google Fonts `DotGothic16` 樣式 | `true` |
 | `economy.enabled` | 車資扣款與經濟系統整合開關 | `true` |
 | `economy.pay-station-owner` | 私人車站票價收益自動存入站主帳戶 | `true` |
 
@@ -137,3 +140,10 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 ## 玩家教學
 
 完整搭車與建站說明見 [docx/玩家教學.md](docx/玩家教學.md)。遊戲內亦可 `/train gui` → 教學指南。
+
+## 字型出處與授權聲明（SIL OFL 1.1）
+
+本專案車站看板功能所使用／隨附之開源字型皆依據 **SIL Open Font License 1.1 (OFL-1.1)** 授權使用與分發（完整授權條文隨附於 [src/main/resources/fonts/OFL.txt](src/main/resources/fonts/OFL.txt)）：
+
+- **DotGothic16** — Copyright 2020 The DotGothic16 Project Authors / Fontworks Inc.（[GitHub](https://github.com/fontworks-fonts/DotGothic16)｜[OFL-1.1 許可證](https://github.com/fontworks-fonts/DotGothic16?tab=OFL-1.1-1-ov-file#)）
+- **Fusion Pixel Font（縫合像素字體，`fusion-pixel-12px-proportional-zh_tw.ttf`）** — Copyright (c) 2022, TakWolf（[GitHub](https://github.com/TakWolf/fusion-pixel-font)｜SIL OFL 1.1）

@@ -173,6 +173,20 @@ web-map:
   include-private-stations: false
 
 # ===============================================================
+#  車站看板圖片與字型設定（SVG / 2x3 地圖繪 PNG）
+# ===============================================================
+signboard:
+  # 地圖繪 PNG 優先使用的自訂字型檔名（放於 plugins/atrain/fonts/ 目錄下，留空則自動依順序載入）
+  # 範例：font-file: "DotGothic16-Regular.ttf"
+  font-file: ""
+  # 首選字型名稱（同時套用於 SVG font-family 與 PNG 系統字型搜尋）
+  # 內建預載繁中像素字型：Fusion Pixel 12px Proportional zh_tw（SIL OFL 1.1）
+  # SVG 預設線上字型：DotGothic16（SIL OFL 1.1）
+  font-family: "DotGothic16"
+  # SVG 是否引入 Google Fonts 線上樣式（@import DotGothic16）；純離線環境可設為 false
+  svg-use-google-fonts: true
+
+# ===============================================================
 #  經濟與票價系統（需搭配 Vault 與經濟插件）
 # ===============================================================
 economy:

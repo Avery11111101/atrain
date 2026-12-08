@@ -74,6 +74,14 @@ public class StationSignboardGeneratorTest {
         assertEquals("Star Sea Station", customSubData.englishSubtitle());
         assertTrue(generator.generateSvg(customSubData).contains("Star Sea Station"));
 
+        // 驗證 config 字型設定（自訂 font-family、關閉 Google Fonts 與過濾注入字元）
+        var customFontCfg = new StationSignboardGenerator.SignboardFontConfig("", "Noto Sans TC';alert(1)", false);
+        String customFontSvg = generator.generateSvg(forwardData, customFontCfg);
+        parseXml(customFontSvg);
+        assertFalse(customFontSvg.contains("fonts.googleapis.com"));
+        assertTrue(customFontSvg.contains("'Noto Sans TC'"));
+        assertFalse(customFontSvg.contains("alert(1)"));
+
         // 回程（有獨立回程金磚 -> 第二月台）
         var returnData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.RETURN, null, null);
         assertEquals("第二月台", returnData.platformLabel());
