@@ -60,13 +60,13 @@ public class StationSignboardGeneratorTest {
         Document forwardDoc = parseXml(forwardSvg);
         Element root = forwardDoc.getDocumentElement();
         assertEquals("svg", root.getTagName());
-        assertEquals("1000", root.getAttribute("width"));
-        assertEquals("500", root.getAttribute("height"));
+        assertEquals("3196", root.getAttribute("width"));
+        assertEquals("392", root.getAttribute("height"));
         assertTrue(forwardSvg.contains("DotGothic16"));
         assertTrue(forwardSvg.contains("星海站"));
         assertFalse(forwardSvg.contains("Star Sea Station"));
         assertTrue(forwardSvg.contains("#F8EC44"));
-        assertTrue(forwardSvg.contains("18,362 110,324 988,324 988,400 110,400"));
+        assertTrue(forwardSvg.contains("24,272 116,236 3176,236 3176,308 116,308"));
         assertTrue(forwardSvg.contains("紅土大陸站"));
         assertTrue(forwardSvg.contains("巖林站"));
 
@@ -125,6 +125,11 @@ public class StationSignboardGeneratorTest {
         assertNotNull(img);
         assertEquals(StationSignboardGenerator.MAP_PNG_WIDTH, img.getWidth());
         assertEquals(StationSignboardGenerator.MAP_PNG_HEIGHT, img.getHeight());
+
+        // 確認不填滿 3x2，看板範圍外（上下留白）為完全透明，中央看板區域為不透明
+        assertEquals(0, (img.getRGB(0, 0) >>> 24) & 0xFF, "看板上方範圍外應為透明");
+        assertEquals(0, (img.getRGB(383, 255) >>> 24) & 0xFF, "看板下方範圍外應為透明");
+        assertEquals(255, (img.getRGB(192, 128) >>> 24) & 0xFF, "看板中央區域應為不透明");
 
         // 確認內建繁體中文像素字型鏈能顯示常見看板文字（不缺字變成方框）
         var fontChain = StationSignboardGenerator.loadFontChain(null);
