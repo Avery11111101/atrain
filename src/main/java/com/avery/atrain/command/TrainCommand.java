@@ -1,16 +1,34 @@
 package com.avery.atrain.command;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.i18n.LanguageManager;
+import com.avery.atrain.model.FareMode;
+import com.avery.atrain.model.Line;
+import com.avery.atrain.model.Stop;
+import com.avery.atrain.sign.SignDirectionMode;
+import com.avery.atrain.sign.StationSign;
 import com.avery.atrain.util.SpeedBlockInteract;
 import com.avery.atrain.util.TextUtil;
+import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.block.Block;
+import org.bukkit.block.Sign;
+import org.bukkit.block.sign.Side;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
+import org.bukkit.event.block.SignChangeEvent;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 
 public class TrainCommand implements CommandExecutor, TabCompleter {
 
@@ -29,7 +47,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        switch (args[0].toLowerCase()) {
+        switch (args[0].toLowerCase(Locale.ROOT)) {
             case "gui" -> openGui(sender, lang);
             case "stops" -> {
                 if (!(sender instanceof Player p)) {
@@ -61,19 +79,553 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 plugin.reloadAll();
             }
             case "speed" -> openSpeedBlock(sender, lang);
+            case "web" -> handleWebCommand(sender, args, lang);
+            case "sign" -> handleSignCommand(sender, args, lang);
+            case "station" -> handleStationCommand(sender, args, lang);
+            case "line" -> handleLineCommand(sender, args, lang);
             case "version" -> plugin.getUpdateService().displayVersionInfo(sender);
             case "update" -> handleUpdateCommand(sender, args);
+            case "returnlast" -> {
+                if (!(sender instanceof Player p)) {
+                    sender.sendMessage(TextUtil.colorize(lang.getRaw(lang.getDefaultLanguage(), "error.players_only")));
+                    return true;
+                }
+                if (plugin.getMidRideReturnManager() != null) {
+                    boolean cancel = args.length >= 2 && "cancel".equalsIgnoreCase(args[1]);
+                    plugin.getMidRideReturnManager().handleReturnCommand(p, cancel);
+                }
+            }
             case "help" -> sendHelp(sender);
             default -> sendLang(sender, lang, "command.unknown");
         }
         return true;
     }
 
-    private void sendLang(CommandSender sender, com.avery.atrain.i18n.LanguageManager lang, String key) {
+    private void sendLang(CommandSender sender, LanguageManager lang, String key) {
+        sendLang(sender, lang, key, Map.of());
+    }
+
+    private void sendLang(CommandSender sender, LanguageManager lang, String key, Map<String, String> ph) {
         if (sender instanceof Player p) {
-            TextUtil.send(p, lang.get(p, key));
+            TextUtil.send(p, lang.get(p, key, ph));
         } else {
-            sender.sendMessage(TextUtil.colorize(lang.getRaw(lang.getDefaultLanguage(), key)));
+            String raw = lang.getRaw(lang.getDefaultLanguage(), key);
+            sender.sendMessage(TextUtil.colorize(ph.isEmpty() ? raw : TextUtil.format(raw, ph)));
+        }
+    }
+
+    private String langText(CommandSender sender, LanguageManager lang, String key) {
+        return sender instanceof Player p
+                ? lang.get(p, key)
+                : lang.getRaw(lang.getDefaultLanguage(), key);
+    }
+
+    private void handleWebCommand(CommandSender sender, String[] args, LanguageManager lang) {
+        var webServer = plugin.getWebMapServer();
+        if (args.length >= 2) {
+            if (!"reload".equalsIgnoreCase(args[1])) {
+                sendLang(sender, lang, "web.usage");
+                return;
+            }
+            if (!sender.hasPermission("atrain.admin")) {
+                sendLang(sender, lang, "error.no_permission");
+                return;
+            }
+            if (webServer == null || !plugin.getConfigManager().isWebMapEnabled() || !webServer.isRunning()) {
+                sendLang(sender, lang, "web.not_running");
+                return;
+            }
+            webServer.invalidateCache();
+            sendLang(sender, lang, "web.reloaded");
+            return;
+        }
+
+        if (sender.isPermissionSet("atrain.user") && !sender.hasPermission("atrain.user")) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
+
+        String host = resolveWebHost();
+        int port = (webServer != null && webServer.isRunning())
+                ? webServer.getPort()
+                : plugin.getConfigManager().getWebMapPort();
+        String baseUrl = "http://" + host + ":" + port;
+
+        if (webServer != null && webServer.isRunning()) {
+            sendLang(sender, lang, "web.status_running");
+            sendLang(sender, lang, "web.url_index", Map.of("url", baseUrl + "/"));
+            sendLang(sender, lang, "web.url_svg", Map.of("url", baseUrl + "/map.svg"));
+        } else {
+            sendLang(sender, lang, "web.status_stopped", Map.of("url", baseUrl + "/"));
+        }
+    }
+
+    private String resolveWebHost() {
+        String cfgHost = plugin.getConfigManager().getWebMapHost();
+        if (cfgHost == null || cfgHost.isBlank()
+                || "0.0.0.0".equals(cfgHost.trim())
+                || "::".equals(cfgHost.trim())) {
+            String serverIp = Bukkit.getIp();
+            return (serverIp != null && !serverIp.isBlank()) ? serverIp.trim() : "localhost";
+        }
+        return cfgHost.trim();
+    }
+
+    private void handleSignCommand(CommandSender sender, String[] args, LanguageManager lang) {
+        if (args.length < 2) {
+            sendLang(sender, lang, "sign.usage");
+            return;
+        }
+        var signMgr = plugin.getStationSignManager();
+        var stopMgr = plugin.getStopManager();
+        String sub = args[1].toLowerCase(Locale.ROOT);
+
+        switch (sub) {
+            case "bind" -> {
+                if (!(sender instanceof Player p)) {
+                    sendLang(sender, lang, "error.players_only");
+                    return;
+                }
+                Block target = p.getTargetBlockExact(5);
+                if (target == null || !(target.getState() instanceof Sign)) {
+                    sendLang(sender, lang, "sign.need_target");
+                    return;
+                }
+                Stop stop;
+                SignDirectionMode mode = SignDirectionMode.AUTO;
+                if (args.length < 3 || "auto".equalsIgnoreCase(args[2]) && stopMgr.getStop(args[2]) == null) {
+                    stop = signMgr.findNearestStop(target.getLocation(), 32.0);
+                    if (stop == null) {
+                        stop = signMgr.findNearestStop(p.getLocation(), 32.0);
+                    }
+                    if (stop == null) {
+                        TextUtil.send(p, "<red>附近 32 格內找不到任何車站，請站在車站旁或指定站點 ID。");
+                        return;
+                    }
+                    if (args.length >= 3) {
+                        SignDirectionMode parsed = parseSignDirectionMode(args[2]);
+                        if (parsed != null) mode = parsed;
+                    }
+                } else {
+                    SignDirectionMode maybeMode = args.length == 3 ? parseSignDirectionMode(args[2]) : null;
+                    if (maybeMode != null && stopMgr.getStop(args[2]) == null) {
+                        stop = signMgr.findNearestStop(target.getLocation(), 32.0);
+                        if (stop == null) {
+                            stop = signMgr.findNearestStop(p.getLocation(), 32.0);
+                        }
+                        if (stop == null) {
+                            TextUtil.send(p, "<red>附近 32 格內找不到任何車站，請站在車站旁或指定站點 ID。");
+                            return;
+                        }
+                        mode = maybeMode;
+                    } else {
+                        stop = stopMgr.getStop(args[2]);
+                        if (stop == null) {
+                            sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                            return;
+                        }
+                    }
+                }
+                if (!stopMgr.canManageStop(p, stop) && !p.hasPermission("atrain.sign.edit")) {
+                    sendLang(sender, lang, "error.no_permission");
+                    return;
+                }
+                StationSign existing = signMgr.getSignAt(target.getLocation());
+                if (existing != null) {
+                    Stop existingStop = stopMgr.getStop(existing.getStopId());
+                    if (!p.hasPermission("atrain.sign.edit")
+                            && (existingStop == null || !stopMgr.canManageStop(p, existingStop))) {
+                        sendLang(sender, lang, "error.no_permission");
+                        return;
+                    }
+                }
+                if (!p.hasPermission("atrain.sign.edit")
+                        && !isWithinStationSignRange(target.getLocation(), stop, 32.0)) {
+                    TextUtil.send(p, "<red>無權限：告示牌必須位於站點 32 格範圍內。");
+                    return;
+                }
+                if (args.length >= 4) {
+                    SignDirectionMode explicitMode = parseSignDirectionMode(args[3]);
+                    if (explicitMode == null) {
+                        sendLang(sender, lang, "sign.bind_usage");
+                        return;
+                    }
+                    mode = explicitMode;
+                }
+                SignChangeEvent checkEvent = new SignChangeEvent(
+                        target,
+                        p,
+                        new ArrayList<>(List.of(Component.empty(), Component.empty(), Component.empty(), Component.empty())),
+                        Side.FRONT
+                );
+                Bukkit.getPluginManager().callEvent(checkEvent);
+                if (checkEvent.isCancelled()) {
+                    sendLang(sender, lang, "error.no_permission");
+                    return;
+                }
+                if (signMgr.bindSign(target.getLocation(), stop.getId(), mode)) {
+                    signMgr.refreshSignsForStop(stop.getId());
+                    sendLang(sender, lang, "sign.bound", Map.of(
+                            "stop", TextUtil.escapePlain(stop.getDisplayName()),
+                            "mode", mode.name()));
+                } else {
+                    sendLang(sender, lang, "sign.bind_failed");
+                }
+            }
+            case "unbind" -> {
+                if (!(sender instanceof Player p)) {
+                    sendLang(sender, lang, "error.players_only");
+                    return;
+                }
+                Block target = p.getTargetBlockExact(5);
+                if (target == null || !(target.getState() instanceof Sign)) {
+                    sendLang(sender, lang, "sign.need_target");
+                    return;
+                }
+                StationSign existing = signMgr.getSignAt(target.getLocation());
+                if (existing == null) {
+                    sendLang(sender, lang, "sign.not_bound");
+                    return;
+                }
+                Stop stop = stopMgr.getStop(existing.getStopId());
+                if (!p.hasPermission("atrain.sign.edit") && !stopMgr.canManageStop(p, stop)) {
+                    sendLang(sender, lang, "error.no_permission");
+                    return;
+                }
+                signMgr.unbindSign(target.getLocation());
+                sendLang(sender, lang, "sign.unbound");
+            }
+            case "refresh" -> {
+                if (args.length >= 3) {
+                    Stop stop = stopMgr.getStop(args[2]);
+                    if (stop == null) {
+                        sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                        return;
+                    }
+                    if (sender instanceof Player p
+                            && !p.hasPermission("atrain.sign.edit")
+                            && !stopMgr.canManageStop(p, stop)) {
+                        sendLang(sender, lang, "error.no_permission");
+                        return;
+                    }
+                    signMgr.refreshSignsForStop(stop.getId());
+                    sendLang(sender, lang, "sign.refreshed_stop",
+                            Map.of("stop", TextUtil.escapePlain(stop.getDisplayName())));
+                } else {
+                    if (sender instanceof Player p
+                            && !p.hasPermission("atrain.sign.edit")
+                            && !p.hasPermission("atrain.station.edit")
+                            && !p.hasPermission("atrain.admin")) {
+                        sendLang(sender, lang, "error.no_permission");
+                        return;
+                    }
+                    signMgr.refreshAllSigns();
+                    sendLang(sender, lang, "sign.refreshed_all");
+                }
+            }
+            default -> sendLang(sender, lang, "sign.usage");
+        }
+    }
+
+    public static boolean isWithinStationSignRange(Location signLoc, Stop stop, double maxDistance) {
+        if (signLoc == null || signLoc.getWorld() == null || stop == null) {
+            return false;
+        }
+        String stopWorld = stop.getWorld();
+        if (stopWorld == null || !stopWorld.equals(signLoc.getWorld().getName())) {
+            return false;
+        }
+        double maxDistSq = maxDistance * maxDistance;
+        Location primaryRail = stop.getPrimaryRailLocation();
+        if (primaryRail != null && primaryRail.getWorld() != null
+                && primaryRail.getWorld().equals(signLoc.getWorld())
+                && primaryRail.distanceSquared(signLoc) <= maxDistSq) {
+            return true;
+        }
+        for (Location goldLoc : stop.getGoldLocations(signLoc.getWorld())) {
+            if (goldLoc.distanceSquared(signLoc) <= maxDistSq) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static SignDirectionMode parseSignDirectionMode(String raw) {
+        if (raw == null) return null;
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "auto" -> SignDirectionMode.AUTO;
+            case "forward", "fwd", "f", "去程" -> SignDirectionMode.FORWARD;
+            case "return", "reverse", "ret", "rev", "r", "回程" -> SignDirectionMode.RETURN;
+            default -> null;
+        };
+    }
+
+    private void handleStationCommand(CommandSender sender, String[] args, LanguageManager lang) {
+        if (args.length < 2) {
+            sendLang(sender, lang, "station.cmd_usage");
+            return;
+        }
+        String sub = args[1].toLowerCase(Locale.ROOT);
+        if (!List.of("public", "allow", "disallow", "fare", "info").contains(sub)) {
+            sendLang(sender, lang, "station.cmd_usage");
+            return;
+        }
+        if (args.length < 3) {
+            sendLang(sender, lang, "station." + sub + "_usage");
+            return;
+        }
+
+        Stop stop = plugin.getStopManager().getStop(args[2]);
+        if (stop == null) {
+            sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+            return;
+        }
+        if (sender instanceof Player p && !plugin.getStopManager().canManageStop(p, stop)) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
+
+        switch (sub) {
+            case "public" -> {
+                if (args.length < 4) {
+                    sendLang(sender, lang, "station.public_usage");
+                    return;
+                }
+                String rawBool = args[3].toLowerCase(Locale.ROOT);
+                if (!"true".equals(rawBool) && !"false".equals(rawBool)) {
+                    sendLang(sender, lang, "station.public_usage");
+                    return;
+                }
+                boolean pub = Boolean.parseBoolean(rawBool);
+                stop.setPublicAccess(pub);
+                plugin.getDataStore().save();
+                invalidateWebCache();
+                sendLang(sender, lang, pub ? "stop.public_enabled" : "stop.public_disabled",
+                        Map.of("stop", TextUtil.escapePlain(stop.getDisplayName())));
+            }
+            case "allow" -> {
+                if (args.length < 4) {
+                    sendLang(sender, lang, "station.allow_usage");
+                    return;
+                }
+                ResolvedPlayer target = resolvePlayer(args[3], null);
+                if (target == null) {
+                    sendLang(sender, lang, "station.player_not_found", Map.of("player", TextUtil.escapePlain(args[3])));
+                    return;
+                }
+                stop.addAllowedPlayer(target.uuid());
+                plugin.getDataStore().save();
+                sendLang(sender, lang, "station.allow_added",
+                        Map.of("stop", TextUtil.escapePlain(stop.getDisplayName()), "player", TextUtil.escapePlain(target.name())));
+            }
+            case "disallow" -> {
+                if (args.length < 4) {
+                    sendLang(sender, lang, "station.disallow_usage");
+                    return;
+                }
+                ResolvedPlayer target = resolvePlayer(args[3], stop);
+                if (target == null || !stop.isAllowed(target.uuid())) {
+                    sendLang(sender, lang, "station.allow_not_in_list",
+                            Map.of("stop", TextUtil.escapePlain(stop.getDisplayName()), "player", TextUtil.escapePlain(args[3])));
+                    return;
+                }
+                stop.removeAllowedPlayer(target.uuid());
+                plugin.getDataStore().save();
+                sendLang(sender, lang, "station.allow_removed",
+                        Map.of("stop", TextUtil.escapePlain(stop.getDisplayName()), "player", TextUtil.escapePlain(target.name())));
+            }
+            case "fare" -> {
+                if (args.length < 4) {
+                    sendLang(sender, lang, "station.fare_usage");
+                    return;
+                }
+                FareMode mode = parseFareMode(args[3]);
+                if (mode == null) {
+                    sendLang(sender, lang, "station.fare_usage");
+                    return;
+                }
+                if (mode == FareMode.FLAT || mode == FareMode.PER_BLOCK) {
+                    if (args.length < 5) {
+                        sendLang(sender, lang, "station.fare_amount_required");
+                        return;
+                    }
+                    Double parsed = parseFareAmount(sender, lang, args[4]);
+                    if (parsed == null) return;
+                    double amount = parsed;
+                    stop.setFareMode(mode);
+                    if (mode == FareMode.FLAT) {
+                        stop.setFlatFare(amount);
+                    } else {
+                        stop.setFarePerBlock(amount);
+                    }
+                } else {
+                    stop.setFareMode(FareMode.FREE);
+                }
+                plugin.getDataStore().save();
+                invalidateWebCache();
+                sendLang(sender, lang, "station.fare_updated", Map.of(
+                        "stop", TextUtil.escapePlain(stop.getDisplayName()),
+                        "fare", formatFareText(sender, lang, stop)));
+            }
+            case "info" -> sendStationInfo(sender, lang, stop);
+        }
+    }
+
+    private void handleLineCommand(CommandSender sender, String[] args, LanguageManager lang) {
+        if (!sender.hasPermission("atrain.station.edit") && !sender.hasPermission("atrain.admin")) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
+        if (args.length < 2 || !"fare".equalsIgnoreCase(args[1])) {
+            sendLang(sender, lang, "line.fare_usage");
+            return;
+        }
+        if (args.length < 4) {
+            sendLang(sender, lang, "line.fare_usage");
+            return;
+        }
+        Line line = plugin.getLineManager().getLine(args[2]);
+        if (line == null) {
+            sendLang(sender, lang, "line.not_found", Map.of("id", TextUtil.escapePlain(args[2])));
+            return;
+        }
+        FareMode mode = parseFareMode(args[3]);
+        if (mode == null) {
+            sendLang(sender, lang, "line.fare_usage");
+            return;
+        }
+        double amount = 0.0;
+        if (mode == FareMode.FLAT || mode == FareMode.PER_BLOCK) {
+            if (args.length < 5) {
+                sendLang(sender, lang, "station.fare_amount_required");
+                return;
+            }
+            Double parsed = parseFareAmount(sender, lang, args[4]);
+            if (parsed == null) return;
+            amount = parsed;
+        }
+        int updated = plugin.getLineManager().applyFareToLine(line.getId(), mode, amount);
+        String modeKey = switch (mode) {
+            case FREE -> "station.fare_free";
+            case FLAT -> "station.fare_flat";
+            case PER_BLOCK -> "station.fare_per_block";
+        };
+        String modeLabel = sender instanceof Player p ? lang.get(p, modeKey) : lang.getRaw(lang.getDefaultLanguage(), modeKey);
+        String amountStr = amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
+        sendLang(sender, lang, "line.fare_updated", Map.of(
+                "line", TextUtil.escapePlain(line.getDisplayName()),
+                "mode", modeLabel,
+                "amount", amountStr,
+                "count", String.valueOf(Math.max(0, updated))));
+    }
+
+    private Double parseFareAmount(CommandSender sender, LanguageManager lang, String raw) {
+        double amount;
+        try {
+            amount = Double.parseDouble(raw);
+        } catch (NumberFormatException e) {
+            sendLang(sender, lang, "stop.fare_invalid");
+            return null;
+        }
+        if (!Double.isFinite(amount)) {
+            sendLang(sender, lang, "stop.fare_invalid");
+            return null;
+        }
+        if (amount < 0.0) {
+            sendLang(sender, lang, "stop.fare_negative");
+            return null;
+        }
+        if (amount > Stop.MAX_FARE) {
+            String msg = "<red>票價金額不可超過 1,000,000,000。";
+            if (sender instanceof Player p) {
+                TextUtil.send(p, msg);
+            } else {
+                sender.sendMessage(TextUtil.colorize(msg));
+            }
+            return null;
+        }
+        return amount;
+    }
+
+    private void sendStationInfo(CommandSender sender, LanguageManager lang, Stop stop) {
+        String owner = (stop.getOwnerUuid() != null && !stop.getOwnerName().isBlank())
+                ? TextUtil.escapePlain(stop.getOwnerName())
+                : langText(sender, lang, "station.owner_system");
+        String access = stop.isPublicAccess()
+                ? langText(sender, lang, "station.access_public")
+                : langText(sender, lang, "station.access_private");
+        String fare = formatFareText(sender, lang, stop);
+        String prev = plugin.getStopManager().resolveDisplayPrev(stop);
+        String next = plugin.getStopManager().resolveDisplayNext(stop);
+
+        sendLang(sender, lang, "station.info_header", Map.of(
+                "name", TextUtil.escapePlain(stop.getDisplayName()),
+                "id", TextUtil.escapePlain(stop.getId())));
+        sendLang(sender, lang, "station.info_owner", Map.of("owner", owner));
+        sendLang(sender, lang, "station.info_access", Map.of(
+                "access", access,
+                "count", String.valueOf(stop.getAllowedPlayers().size())));
+        sendLang(sender, lang, "station.info_fare", Map.of("fare", fare));
+        sendLang(sender, lang, "station.info_neighbors", Map.of(
+                "prev", prev != null && !prev.isBlank() ? TextUtil.escapePlain(prev) : "-",
+                "name", TextUtil.escapePlain(stop.getDisplayName()),
+                "next", next != null && !next.isBlank() ? TextUtil.escapePlain(next) : "-"));
+    }
+
+    private String formatFareText(CommandSender sender, LanguageManager lang, Stop stop) {
+        FareMode mode = stop.getFareMode();
+        return switch (mode) {
+            case FREE -> langText(sender, lang, "station.fare_free");
+            case FLAT -> langText(sender, lang, "station.fare_flat") + " (" + formatAmount(stop.getFlatFare()) + ")";
+            case PER_BLOCK -> langText(sender, lang, "station.fare_per_block") + " (" + formatAmount(stop.getFarePerBlock()) + "/block)";
+        };
+    }
+
+    private static String formatAmount(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) return "0";
+        return amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
+    }
+
+    private static FareMode parseFareMode(String raw) {
+        if (raw == null) return null;
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "free" -> FareMode.FREE;
+            case "flat" -> FareMode.FLAT;
+            case "per_block" -> FareMode.PER_BLOCK;
+            default -> null;
+        };
+    }
+
+    private record ResolvedPlayer(UUID uuid, String name) {}
+
+    private ResolvedPlayer resolvePlayer(String name, Stop fallbackStop) {
+        Player online = Bukkit.getPlayerExact(name);
+        if (online != null) {
+            return new ResolvedPlayer(online.getUniqueId(), online.getName());
+        }
+        OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(name);
+        if (cached != null) {
+            String resolvedName = cached.getName() != null ? cached.getName() : name;
+            return new ResolvedPlayer(cached.getUniqueId(), resolvedName);
+        }
+        if (fallbackStop != null) {
+            for (UUID uuid : fallbackStop.getAllowedPlayers()) {
+                OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);
+                if (op.getName() != null && op.getName().equalsIgnoreCase(name)) {
+                    return new ResolvedPlayer(uuid, op.getName());
+                }
+            }
+        }
+        return null;
+    }
+
+    private void invalidateWebCache() {
+        if (plugin.getWebMapServer() != null) {
+            plugin.getWebMapServer().invalidateCache();
         }
     }
 
@@ -93,7 +645,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    private void openGui(CommandSender sender, com.avery.atrain.i18n.LanguageManager lang) {
+    private void openGui(CommandSender sender, LanguageManager lang) {
         if (!(sender instanceof Player p)) {
             sender.sendMessage(TextUtil.colorize(lang.getRaw(lang.getDefaultLanguage(), "error.players_only")));
             return;
@@ -111,7 +663,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
     }
 
     /** 對準調速方塊開啟編輯 GUI（右鍵無反應時的後備方式） */
-    private void openSpeedBlock(CommandSender sender, com.avery.atrain.i18n.LanguageManager lang) {
+    private void openSpeedBlock(CommandSender sender, LanguageManager lang) {
         if (!(sender instanceof Player p)) {
             sender.sendMessage(TextUtil.colorize(lang.getRaw(lang.getDefaultLanguage(), "error.players_only")));
             return;
@@ -127,19 +679,23 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
     }
 
     private void sendHelp(CommandSender sender) {
+        var lang = plugin.getLanguageManager();
         String langCode = sender instanceof Player p
-                ? plugin.getLanguageManager().getPlayerLanguage(p)
-                : plugin.getLanguageManager().getDefaultLanguage();
+                ? lang.getPlayerLanguage(p)
+                : lang.getDefaultLanguage();
         List<String> lines = Arrays.asList(
-                plugin.getLanguageManager().getRaw(langCode, "command.help_header"),
-                plugin.getLanguageManager().getRaw(langCode, "command.help_gui"),
-                plugin.getLanguageManager().getRaw(langCode, "command.help_stops"),
-                plugin.getLanguageManager().getRaw(langCode, "command.help_lines"),
-                plugin.getLanguageManager().getRaw(langCode, "command.help_speed"),
-                plugin.getLanguageManager().getRaw(langCode, "command.help_version"),
+                lang.getRaw(langCode, "command.help_header"),
+                lang.getRaw(langCode, "command.help_gui"),
+                lang.getRaw(langCode, "command.help_stops"),
+                lang.getRaw(langCode, "command.help_lines"),
+                lang.getRaw(langCode, "command.help_speed"),
+                lang.getRaw(langCode, "command.help_web"),
+                lang.getRaw(langCode, "command.help_sign"),
+                lang.getRaw(langCode, "command.help_station"),
+                lang.getRaw(langCode, "command.help_version"),
                 "<gold>/train update <white>- 檢查與下載最新插件版本 (Release/Beta)",
-                plugin.getLanguageManager().getRaw(langCode, "command.help_lang"),
-                plugin.getLanguageManager().getRaw(langCode, "command.help_reload")
+                lang.getRaw(langCode, "command.help_lang"),
+                lang.getRaw(langCode, "command.help_reload")
         );
         for (String line : lines) {
             sender.sendMessage(TextUtil.colorize(line));
@@ -149,7 +705,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            List<String> options = new java.util.ArrayList<>(List.of("gui", "help", "version"));
+            List<String> options = new ArrayList<>(List.of("gui", "help", "version", "web"));
             if (sender.hasPermission("atrain.gui") || sender.hasPermission("atrain.admin")) {
                 options.add("stops");
                 options.add("lines");
@@ -157,23 +713,145 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if (sender.hasPermission("atrain.speed.edit") || sender.hasPermission("atrain.admin")) {
                 options.add("speed");
             }
+            if (canUseSignCommand(sender)) {
+                options.add("sign");
+            }
+            if (canUseStationCommand(sender)) {
+                options.add("station");
+            }
+            if (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin")) {
+                options.add("line");
+            }
             if (sender.hasPermission("atrain.admin")) {
                 options.add("update");
                 options.add("reload");
             }
             return filter(options, args[0]);
-        } else if (args.length == 2 && "update".equalsIgnoreCase(args[0]) && sender.hasPermission("atrain.admin")) {
-            return filter(List.of("check", "download"), args[1]);
-        } else if (args.length == 3 && "update".equalsIgnoreCase(args[0])
-                && "download".equalsIgnoreCase(args[1]) && sender.hasPermission("atrain.admin")) {
-            return filter(List.of("release", "beta", "auto"), args[2]);
+        }
+
+        String root = args[0].toLowerCase(Locale.ROOT);
+        if (args.length == 2) {
+            return switch (root) {
+                case "update" -> sender.hasPermission("atrain.admin")
+                        ? filter(List.of("check", "download"), args[1]) : List.of();
+                case "web" -> sender.hasPermission("atrain.admin")
+                        ? filter(List.of("reload"), args[1]) : List.of();
+                case "sign" -> canUseSignCommand(sender)
+                        ? filter(List.of("bind", "unbind", "refresh"), args[1]) : List.of();
+                case "station" -> canUseStationCommand(sender)
+                        ? filter(List.of("public", "allow", "disallow", "fare", "info"), args[1]) : List.of();
+                case "line" -> (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))
+                        ? filter(List.of("fare"), args[1]) : List.of();
+                default -> List.of();
+            };
+        }
+
+        String sub = args[1].toLowerCase(Locale.ROOT);
+        if (args.length == 3) {
+            if ("update".equals(root) && "download".equals(sub) && sender.hasPermission("atrain.admin")) {
+                return filter(List.of("release", "beta", "auto"), args[2]);
+            }
+            if ("sign".equals(root) && ("bind".equals(sub) || "refresh".equals(sub)) && canUseSignCommand(sender)) {
+                return filter(accessibleStopIds(sender, "sign"), args[2]);
+            }
+            if ("station".equals(root) && List.of("public", "allow", "disallow", "fare", "info").contains(sub)
+                    && canUseStationCommand(sender)) {
+                return filter(accessibleStopIds(sender, "station"), args[2]);
+            }
+            if ("line".equals(root) && "fare".equals(sub)
+                    && (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))) {
+                List<String> lineIds = new ArrayList<>();
+                for (Line l : plugin.getLineManager().getAllLines()) {
+                    lineIds.add(l.getId());
+                }
+                return filter(lineIds, args[2]);
+            }
+            return List.of();
+        }
+
+        if (args.length == 4) {
+            if ("sign".equals(root) && "bind".equals(sub) && canUseSignCommand(sender)) {
+                return filter(List.of("auto", "forward", "return"), args[3]);
+            }
+            if ("station".equals(root) && canUseStationCommand(sender)) {
+                return switch (sub) {
+                    case "public" -> filter(List.of("true", "false"), args[3]);
+                    case "allow" -> filter(onlinePlayerNames(), args[3]);
+                    case "disallow" -> filter(allowedPlayerNames(sender, args[2]), args[3]);
+                    case "fare" -> filter(List.of("free", "flat", "per_block"), args[3]);
+                    default -> List.of();
+                };
+            }
+            if ("line".equals(root) && "fare".equals(sub)
+                    && (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))) {
+                return filter(List.of("free", "flat", "per_block"), args[3]);
+            }
+            return List.of();
+        }
+
+        if (args.length == 5 && (("station".equals(root) && "fare".equals(sub) && canUseStationCommand(sender))
+                || ("line".equals(root) && "fare".equals(sub)
+                && (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))))) {
+            if ("flat".equalsIgnoreCase(args[3])) {
+                return filter(List.of("10", "50", "100"), args[4]);
+            }
+            if ("per_block".equalsIgnoreCase(args[3])) {
+                return filter(List.of("0.5", "1", "2"), args[4]);
+            }
         }
         return List.of();
     }
 
+    private boolean canUseSignCommand(CommandSender sender) {
+        return sender.hasPermission("atrain.sign.edit")
+                || sender.hasPermission("atrain.station.edit")
+                || sender.hasPermission("atrain.station.own")
+                || sender.hasPermission("atrain.admin");
+    }
+
+    private boolean canUseStationCommand(CommandSender sender) {
+        return sender.hasPermission("atrain.station.edit")
+                || sender.hasPermission("atrain.station.own")
+                || sender.hasPermission("atrain.admin");
+    }
+
+    private List<String> accessibleStopIds(CommandSender sender, String mode) {
+        List<String> ids = new ArrayList<>();
+        boolean signAdmin = "sign".equals(mode) && sender.hasPermission("atrain.sign.edit");
+        for (Stop stop : plugin.getStopManager().getAllStops()) {
+            if (!(sender instanceof Player p) || signAdmin || plugin.getStopManager().canManageStop(p, stop)) {
+                ids.add(stop.getId());
+            }
+        }
+        return ids;
+    }
+
+    private List<String> onlinePlayerNames() {
+        List<String> names = new ArrayList<>();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            names.add(p.getName());
+        }
+        return names;
+    }
+
+    private List<String> allowedPlayerNames(CommandSender sender, String stopId) {
+        Stop stop = plugin.getStopManager().getStop(stopId);
+        if (stop == null) return List.of();
+        if (sender instanceof Player p && !plugin.getStopManager().canManageStop(p, stop)) {
+            return List.of();
+        }
+        List<String> names = new ArrayList<>();
+        for (UUID uuid : stop.getAllowedPlayers()) {
+            OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);
+            if (op.getName() != null && !op.getName().isBlank()) {
+                names.add(op.getName());
+            }
+        }
+        return names;
+    }
 
     private List<String> filter(List<String> options, String input) {
-        String lower = input.toLowerCase();
-        return options.stream().filter(s -> s.toLowerCase().startsWith(lower)).toList();
+        String lower = input.toLowerCase(Locale.ROOT);
+        return options.stream().filter(s -> s.toLowerCase(Locale.ROOT).startsWith(lower)).toList();
     }
 }

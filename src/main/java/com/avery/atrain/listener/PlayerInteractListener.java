@@ -98,7 +98,9 @@ public class PlayerInteractListener implements Listener {
     }
 
     private void handleStationEdit(PlayerInteractEvent event, Player player, Block block) {
-        if (!player.hasPermission("atrain.station.edit")) {
+        boolean canEditAny = player.hasPermission("atrain.admin") || player.hasPermission("atrain.station.edit");
+        boolean canOwn = player.hasPermission("atrain.station.own");
+        if (!canEditAny && !canOwn) {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
             event.setCancelled(true);
             return;
@@ -106,12 +108,20 @@ public class PlayerInteractListener implements Listener {
 
         event.setCancelled(true);
 
+        var stopMgr = plugin.getStopManager();
         var bindMgr = plugin.getBindPlatformManager();
         if (bindMgr.isBinding(player)) {
             String targetId = bindMgr.getBindTarget(player);
             bindMgr.clear(player);
             if (targetId != null) {
-                BindResult res = plugin.getStopManager().bindReturnPlatform(targetId, block);
+                Stop targetStop = stopMgr.getStop(targetId);
+                Block gold = StationUtil.resolveGoldBlock(block);
+                if ((targetStop != null && !stopMgr.canManageStop(player, targetStop))
+                        || (gold != null && !stopMgr.hasPermissionToRegisterAt(player, gold))) {
+                    TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+                    return;
+                }
+                BindResult res = stopMgr.bindReturnPlatform(targetId, block);
                 switch (res) {
                     case SUCCESS -> {
                         TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.return_bound",
@@ -131,16 +141,24 @@ public class PlayerInteractListener implements Listener {
         Block gold = StationUtil.resolveGoldBlock(block);
         if (gold == null) return;
 
-        var stopMgr = plugin.getStopManager();
+        if (!stopMgr.hasPermissionToRegisterAt(player, gold)) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
+
         String defaultName = plugin.getLanguageManager().get(player, "stop.default_name",
                 Map.of("id", gold.getX() + "_" + gold.getZ()));
         boolean existed = stopMgr.findStopOwningGold(gold) != null;
-        var result = stopMgr.registerFromBlock(block, defaultName);
+        var result = stopMgr.registerFromBlock(block, defaultName, player);
         if (result == null || result.stop() == null) {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "stop.need_rail_above"));
             return;
         }
         Stop stop = result.stop();
+        if (!stopMgr.canManageStop(player, stop)) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         if (!existed) {
             String msgKey = result.created() ? "stop.created" : "stop.merged";
             TextUtil.send(player, plugin.getLanguageManager().get(player, msgKey,

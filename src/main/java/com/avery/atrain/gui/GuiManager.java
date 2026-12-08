@@ -1,6 +1,7 @@
 package com.avery.atrain.gui;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
@@ -13,6 +14,7 @@ import org.bukkit.inventory.Inventory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class GuiManager {
@@ -388,6 +390,10 @@ public class GuiManager {
     public void openStationEdit(Player player, String stopId) {
         Stop stop = plugin.getStopManager().getStop(stopId);
         if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
 
         GuiHolder holder = new GuiHolder(GuiHolder.Type.STATION_EDIT);
         holder.set("stop_id", stopId);
@@ -518,9 +524,69 @@ public class GuiManager {
                     .build());
         }
 
+        inv.setItem(GuiSlots.STATION_SIGN_HINT, new ItemBuilder(Material.OAK_HANGING_SIGN)
+                .name(msg(player, "gui.station_edit.sign_hint"))
+                .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.sign_hint_lore",
+                        safePh(Map.of("id", stop.getId()))))
+                .build());
+
+        String ownerDisplay = (stop.getOwnerUuid() != null && !stop.getOwnerName().isBlank())
+                ? stop.getOwnerName()
+                : plugin.getLanguageManager().get(player, "station.owner_system");
+        inv.setItem(GuiSlots.STATION_PUBLIC_TOGGLE,
+                new ItemBuilder(stop.isPublicAccess() ? Material.LIME_DYE : Material.RED_DYE)
+                        .name(msg(player, stop.isPublicAccess()
+                                ? "gui.station_edit.public_on" : "gui.station_edit.public_off"))
+                        .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.public_lore",
+                                safePh(Map.of(
+                                        "id", stop.getId(),
+                                        "owner", ownerDisplay,
+                                        "whitelist", String.valueOf(stop.getAllowedPlayers().size())))))
+                        .build());
+
+        FareMode fareMode = stop.getFareMode();
+        String modeLabel = fareModeLabel(player, fareMode);
+        String amountStr = formatAmount(fareMode == FareMode.PER_BLOCK ? stop.getFarePerBlock() : stop.getFlatFare());
+        inv.setItem(GuiSlots.STATION_FARE_MODE, new ItemBuilder(Material.GOLD_INGOT)
+                .name(msg(player, "gui.station_edit.fare_mode", Map.of("mode", modeLabel)))
+                .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.fare_mode_lore",
+                        safePh(Map.of("id", stop.getId(), "mode", modeLabel, "fare", formatFareDisplay(player, stop)))))
+                .build());
+
+        inv.setItem(GuiSlots.STATION_FARE_AMOUNT, new ItemBuilder(Material.EMERALD)
+                .name(msg(player, "gui.station_edit.fare_amount", Map.of("amount", amountStr)))
+                .lore(plugin.getLanguageManager().getList(player, "gui.station_edit.fare_amount_lore",
+                        safePh(Map.of("id", stop.getId(), "mode", modeLabel, "amount", amountStr))))
+                .build());
+
         fillBorder(inv);
         addBack(inv, player);
         player.openInventory(inv);
+    }
+
+    private String fareModeLabel(Player player, FareMode mode) {
+        String key = switch (mode != null ? mode : FareMode.FREE) {
+            case FREE -> "station.fare_free";
+            case FLAT -> "station.fare_flat";
+            case PER_BLOCK -> "station.fare_per_block";
+        };
+        return plugin.getLanguageManager().get(player, key);
+    }
+
+    private String formatFareDisplay(Player player, Stop stop) {
+        FareMode mode = stop.getFareMode();
+        return switch (mode != null ? mode : FareMode.FREE) {
+            case FREE -> msg(player, "station.fare_free");
+            case FLAT -> formatAmount(stop.getFlatFare());
+            case PER_BLOCK -> formatAmount(stop.getFarePerBlock()) + "/block";
+        };
+    }
+
+    private static String formatAmount(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) return "0";
+        return amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
     }
 
     private List<String> buildStopListLore(Player player, Stop stop) {
@@ -722,6 +788,11 @@ public class GuiManager {
                     + plugin.getRouteManager().getRecordedSegmentCount(line, TravelDirection.REVERSE);
         }
         final int displayPointCount = pointCount;
+        inv.setItem(38, new ItemBuilder(Material.GOLD_INGOT)
+                .name(msg(player, "gui.line_detail.fare"))
+                .lore(plugin.getLanguageManager().getList(player, "gui.line_detail.fare_lore"))
+                .build());
+
         inv.setItem(40, new ItemBuilder(recordingThis ? Material.REDSTONE_BLOCK : Material.MAP)
                 .name(msg(player, recordingThis ? "gui.line_detail.manage_record" : "gui.line_detail.record"))
                 .lore(recordingThis
@@ -989,8 +1060,10 @@ public class GuiManager {
         Stop nearest = null;
         double minDistance = Double.MAX_VALUE;
         Location pLoc = player.getLocation();
+        boolean isAdmin = player.hasPermission("atrain.admin");
         for (Stop stop : plugin.getStopManager().getAllStops()) {
             if (!stop.getWorld().equals(pLoc.getWorld().getName())) continue;
+            if (!stop.canAccess(player.getUniqueId(), isAdmin)) continue;
             Location sLoc = stop.getPrimaryRailLocation();
             if (sLoc != null) {
                 double dist = pLoc.distance(sLoc);
@@ -1108,12 +1181,24 @@ public class GuiManager {
         Inventory inv = Bukkit.createInventory(holder, 54, TextUtil.component("§b路線詳情: " + line.getFormattedName()));
         holder.setInventory(inv);
 
+        boolean isAdmin = player.hasPermission("atrain.admin");
         List<String> stopIds = line.getStopIds();
         int slot = 10;
         for (int i = 0; i < Math.min(28, stopIds.size()); i++) {
             if (slot % 9 == 8) slot += 2;
             String stopId = stopIds.get(i);
             Stop stop = plugin.getStopManager().getStop(stopId);
+            if (stop != null && !stop.canAccess(player.getUniqueId(), isAdmin)) {
+                List<String> maskedLore = new ArrayList<>();
+                maskedLore.add("§7順序: §f第 " + (i + 1) + " 站");
+                maskedLore.add("§c此為私人車站，您沒有存取權限");
+                inv.setItem(slot, new ItemBuilder(Material.BARRIER)
+                        .name("§8[私人車站]")
+                        .lore(maskedLore)
+                        .build());
+                slot++;
+                continue;
+            }
             String stopName = stop != null ? stop.getDisplayName() : stopId;
 
             List<Line> linesAtStop = plugin.getLineManager().getLinesAtStop(stopId);
@@ -1152,8 +1237,10 @@ public class GuiManager {
         Inventory inv = Bukkit.createInventory(holder, 54, TextUtil.component(msg(player, "gui.guide_transfers.title")));
         holder.setInventory(inv);
 
+        boolean isAdmin = player.hasPermission("atrain.admin");
         List<Stop> transferStops = new ArrayList<>();
         for (Stop stop : plugin.getStopManager().getAllStops()) {
+            if (!stop.canAccess(player.getUniqueId(), isAdmin)) continue;
             if (plugin.getLineManager().getLinesAtStop(stop.getId()).size() >= 2 || !stop.getKeyStations().isEmpty()) {
                 transferStops.add(stop);
             }
@@ -1254,7 +1341,13 @@ public class GuiManager {
         Inventory inv = Bukkit.createInventory(holder, 54, TextUtil.component(title));
         holder.setInventory(inv);
 
-        List<Stop> stops = new ArrayList<>(plugin.getStopManager().getAllStops());
+        boolean isAdmin = player.hasPermission("atrain.admin");
+        List<Stop> stops = new ArrayList<>();
+        for (Stop stop : plugin.getStopManager().getAllStops()) {
+            if (stop.canAccess(player.getUniqueId(), isAdmin)) {
+                stops.add(stop);
+            }
+        }
         Location pLoc = player.getLocation();
 
         int perPage = 28, start = page * perPage;

@@ -6,6 +6,9 @@ import com.avery.atrain.route.RouteRecordingManager;
 import com.avery.atrain.command.TrainCommand;
 import com.avery.atrain.config.ConfigManager;
 import com.avery.atrain.config.DataStore;
+import com.avery.atrain.economy.EconomyHook;
+import com.avery.atrain.economy.FareService;
+import com.avery.atrain.economy.VaultEconomyHook;
 import com.avery.atrain.gui.GuiListener;
 import com.avery.atrain.gui.GuiManager;
 import com.avery.atrain.hangrail.HangRailTask;
@@ -26,9 +29,12 @@ import com.avery.atrain.manager.RouteManager;
 import com.avery.atrain.manager.SpeedBlockManager;
 import com.avery.atrain.manager.StopManager;
 import com.avery.atrain.map.BlueMapManager;
+import com.avery.atrain.sign.StationSignListener;
+import com.avery.atrain.sign.StationSignManager;
 import com.avery.atrain.train.TrainController;
 import com.avery.atrain.train.TrainTaskRegistry;
 import com.avery.atrain.util.TextUtil;
+import com.avery.atrain.web.WebMapServer;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Minecart;
@@ -56,6 +62,7 @@ public final class AtrainPlugin extends JavaPlugin {
     private SpeedBlockManager speedBlockManager;
     private ChatInputManager chatInputManager;
     private BindPlatformManager bindPlatformManager;
+    private com.avery.atrain.manager.MidRideReturnManager midRideReturnManager;
     private GuiManager guiManager;
     private StationAutoStopListener stationAutoStopListener;
     private StationDisplayListener stationDisplayListener;
@@ -67,6 +74,10 @@ public final class AtrainPlugin extends JavaPlugin {
     private RouteRecordingManager routeRecordingManager;
     private HangRailTask hangRailTask;
     private BlueMapManager blueMapManager;
+    private EconomyHook economyHook;
+    private FareService fareService;
+    private StationSignManager stationSignManager;
+    private WebMapServer webMapServer;
     private com.avery.atrain.service.RoutePlannerService routePlannerService;
     private com.avery.atrain.service.ActiveNavigationManager activeNavigationManager;
     private com.avery.atrain.service.ConfigMigrationService configMigrationService;
@@ -96,6 +107,7 @@ public final class AtrainPlugin extends JavaPlugin {
         speedBlockManager = new SpeedBlockManager(this);
         chatInputManager = new ChatInputManager();
         bindPlatformManager = new BindPlatformManager();
+        midRideReturnManager = new com.avery.atrain.manager.MidRideReturnManager(this);
         guiManager = new GuiManager(this);
         stationAutoStopListener = new StationAutoStopListener(this);
         routePlannerService = new com.avery.atrain.service.RoutePlannerService(this);
@@ -108,6 +120,10 @@ public final class AtrainPlugin extends JavaPlugin {
         routeManager.load();
         speedBlockManager.load();
         stopManager.rebuildSpatialIndex();
+
+        initEconomyAndFare();
+        stationSignManager = new StationSignManager(this);
+        stationSignManager.load();
 
         var pm = getServer().getPluginManager();
         vehicleListener = new VehicleListener(this);
@@ -122,6 +138,7 @@ public final class AtrainPlugin extends JavaPlugin {
         emptyCartListener = new EmptyCartListener(this);
         pm.registerEvents(emptyCartListener, this);
         pm.registerEvents(new StationBlockListener(this), this);
+        pm.registerEvents(new StationSignListener(this, stationSignManager), this);
         pm.registerEvents(new GuiListener(this), this);
         pm.registerEvents(new com.avery.atrain.listener.PlayerJoinListener(this), this);
 
@@ -177,6 +194,14 @@ public final class AtrainPlugin extends JavaPlugin {
         }
         
         blueMapManager = new BlueMapManager(this);
+        try {
+            webMapServer = new WebMapServer(this);
+            if (configManager.isWebMapEnabled()) {
+                webMapServer.start(configManager.getWebMapHost(), configManager.getWebMapPort(), configManager.getWebMapTitle());
+            }
+        } catch (Throwable t) {
+            getLogger().warning("初始化 Web 路網圖伺服器失敗：" + t.getMessage());
+        }
     }
 
     @Override
@@ -199,7 +224,9 @@ public final class AtrainPlugin extends JavaPlugin {
         if (emptyCartListener != null) emptyCartListener.clearAll();
         TrainTaskRegistry.shutdownAllTasks();
         dataStore.save();
+        if (stationSignManager != null) stationSignManager.save();
         if (speedBlockManager != null) speedBlockManager.save();
+        if (webMapServer != null) webMapServer.stop();
         if (blueMapManager != null) blueMapManager.disable();
 
         // 嘗試清理已標記待刪除的舊版本 Jar（適用於 PlugMan 卸載重載情境）
@@ -267,6 +294,26 @@ public final class AtrainPlugin extends JavaPlugin {
         routeManager.load();
         speedBlockManager.load();
         stopManager.rebuildSpatialIndex();
+        initEconomyAndFare();
+        if (stationSignManager != null) {
+            stationSignManager.load();
+            stationSignManager.refreshAllSigns();
+        }
+        if (webMapServer != null) {
+            if (configManager.isWebMapEnabled()) {
+                String webHost = configManager.getWebMapHost();
+                int webPort = configManager.getWebMapPort();
+                String webTitle = configManager.getWebMapTitle();
+                if (webMapServer.isRunningOn(webHost, webPort)) {
+                    webMapServer.updateTitleAndInvalidate(webTitle);
+                } else {
+                    webMapServer.start(webHost, webPort, webTitle);
+                    webMapServer.invalidateCache();
+                }
+            } else {
+                webMapServer.stop();
+            }
+        }
 
         if (trainController != null && configManager.isTrainControlEnabled()) {
             trainController.start();
@@ -302,12 +349,27 @@ public final class AtrainPlugin extends JavaPlugin {
     public SpeedBlockManager getSpeedBlockManager() { return speedBlockManager; }
     public ChatInputManager getChatInputManager() { return chatInputManager; }
     public BindPlatformManager getBindPlatformManager() { return bindPlatformManager; }
+    public com.avery.atrain.manager.MidRideReturnManager getMidRideReturnManager() { return midRideReturnManager; }
     public GuiManager getGuiManager() { return guiManager; }
     public StationAutoStopListener getStationAutoStopListener() { return stationAutoStopListener; }
     public TrainController getTrainController() { return trainController; }
     public CinematicTransitManager getCinematicTransitManager() { return cinematicTransitManager; }
     public RouteRecordingManager getRouteRecordingManager() { return routeRecordingManager; }
+    private void initEconomyAndFare() {
+        var pm = getServer().getPluginManager();
+        if (configManager.isEconomyEnabled() && pm.getPlugin("Vault") != null) {
+            economyHook = new VaultEconomyHook(this);
+        } else {
+            economyHook = null;
+        }
+        fareService = new FareService(this, economyHook);
+    }
+
     public BlueMapManager getBlueMapManager() { return blueMapManager; }
+    public EconomyHook getEconomyHook() { return economyHook; }
+    public FareService getFareService() { return fareService; }
+    public StationSignManager getStationSignManager() { return stationSignManager; }
+    public WebMapServer getWebMapServer() { return webMapServer; }
     public com.avery.atrain.service.RoutePlannerService getRoutePlannerService() { return routePlannerService; }
     public com.avery.atrain.service.ActiveNavigationManager getActiveNavigationManager() { return activeNavigationManager; }
     public com.avery.atrain.service.ConfigMigrationService getConfigMigrationService() { return configMigrationService; }

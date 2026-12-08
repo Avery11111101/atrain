@@ -2,6 +2,7 @@ package com.avery.atrain.gui;
 
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.manager.ChatInputManager;
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
@@ -17,6 +18,7 @@ import org.bukkit.inventory.Inventory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class GuiListener implements Listener {
@@ -151,12 +153,12 @@ public class GuiListener implements Listener {
         }
         String stopId = holder.get("stop_" + slot);
         if (stopId != null) {
-            if (!player.hasPermission("atrain.station.edit")) {
+            Stop stop = plugin.getStopManager().getStop(stopId);
+            if (stop == null) return;
+            if (!plugin.getStopManager().canManageStop(player, stop)) {
                 TextUtil.send(player, lang(player, "error.no_permission"));
                 return;
             }
-            Stop stop = plugin.getStopManager().getStop(stopId);
-            if (stop == null) return;
             if (event.getClick() == ClickType.LEFT) {
                 teleportToStop(player, stop);
                 return;
@@ -168,28 +170,52 @@ public class GuiListener implements Listener {
     }
 
     private void handleStationEdit(Player player, int slot, GuiHolder holder, GuiManager gui, InventoryClickEvent event) {
-        if (!player.hasPermission("atrain.station.edit")) {
-            TextUtil.send(player, lang(player, "error.no_permission"));
-            return;
-        }
         String stopId = holder.get("stop_id");
         if (stopId == null) return;
         Stop stop = plugin.getStopManager().getStop(stopId);
         if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            TextUtil.send(player, lang(player, "error.no_permission"));
+            return;
+        }
 
         switch (slot) {
             case 4 -> prompt(player, ChatInputManager.Type.STOP_NAME, stopId, "stop.name_prompt",
                     Map.of("name", stop.getDisplayName()));
             case 10 -> {
-                if (plugin.getStopManager().hasDisplayPrev(stop)) openLineManageForStop(player, stop, gui);
+                if (plugin.getStopManager().hasDisplayPrev(stop)) {
+                    if (!player.hasPermission("atrain.station.edit")) {
+                        TextUtil.send(player, lang(player, "error.no_permission"));
+                        break;
+                    }
+                    openLineManageForStop(player, stop, gui);
+                }
             }
             case 14 -> {
-                if (plugin.getStopManager().hasDisplayNext(stop)) openLineManageForStop(player, stop, gui);
+                if (plugin.getStopManager().hasDisplayNext(stop)) {
+                    if (!player.hasPermission("atrain.station.edit")) {
+                        TextUtil.send(player, lang(player, "error.no_permission"));
+                        break;
+                    }
+                    openLineManageForStop(player, stop, gui);
+                }
             }
-            case 15 -> openLineManageForStop(player, stop, gui);
+            case 15 -> {
+                if (!player.hasPermission("atrain.station.edit")) {
+                    TextUtil.send(player, lang(player, "error.no_permission"));
+                    break;
+                }
+                openLineManageForStop(player, stop, gui);
+            }
             case 12 -> prompt(player, ChatInputManager.Type.STOP_NAME, stopId, "stop.name_prompt",
                     Map.of("name", stop.getDisplayName()));
-            case 16 -> gui.openKeyStationSelect(player, stopId, 0);
+            case 16 -> {
+                if (!player.hasPermission("atrain.station.edit")) {
+                    TextUtil.send(player, lang(player, "error.no_permission"));
+                    break;
+                }
+                gui.openKeyStationSelect(player, stopId, 0);
+            }
             case 18 -> prompt(player, ChatInputManager.Type.STOP_KEY_DIRECTION, stopId, "stop.key_direction_prompt",
                     Map.of("name", stop.getKeyDirection()));
             case 20 -> {
@@ -249,7 +275,46 @@ public class GuiListener implements Listener {
                     }
                 }
             }
-            case 34 -> gui.openLineList(player, 0, null, stopId);
+            case 34 -> {
+                if (!player.hasPermission("atrain.station.edit")) {
+                    TextUtil.send(player, lang(player, "error.no_permission"));
+                    break;
+                }
+                gui.openLineList(player, 0, null, stopId);
+            }
+            case GuiSlots.STATION_SIGN_HINT -> {
+                player.closeInventory();
+                TextUtil.send(player, lang(player, "gui.station_edit.sign_hint_chat",
+                        Map.of("id", TextUtil.escapePlain(stopId),
+                                "name", TextUtil.escapePlain(stop.getDisplayName()))));
+            }
+            case GuiSlots.STATION_PUBLIC_TOGGLE -> {
+                stop.setPublicAccess(!stop.isPublicAccess());
+                plugin.getDataStore().save();
+                TextUtil.send(player, lang(player,
+                        stop.isPublicAccess() ? "stop.public_enabled" : "stop.public_disabled",
+                        Map.of("stop", stop.getDisplayName())));
+                gui.openStationEdit(player, stopId);
+            }
+            case GuiSlots.STATION_FARE_MODE -> {
+                FareMode nextMode = switch (stop.getFareMode()) {
+                    case FREE -> FareMode.FLAT;
+                    case FLAT -> FareMode.PER_BLOCK;
+                    case PER_BLOCK -> FareMode.FREE;
+                };
+                stop.setFareMode(nextMode);
+                plugin.getDataStore().save();
+                TextUtil.send(player, lang(player, "stop.fare_mode_changed",
+                        Map.of("mode", fareModeLabel(player, nextMode))));
+                gui.openStationEdit(player, stopId);
+            }
+            case GuiSlots.STATION_FARE_AMOUNT -> {
+                FareMode mode = stop.getFareMode();
+                String promptKey = mode == FareMode.FREE ? "stop.fare_amount_prompt_free" : "stop.fare_amount_prompt";
+                double curAmount = mode == FareMode.PER_BLOCK ? stop.getFarePerBlock() : stop.getFlatFare();
+                prompt(player, ChatInputManager.Type.STOP_FARE_AMOUNT, stopId, promptKey,
+                        Map.of("mode", fareModeLabel(player, mode), "amount", formatAmount(curAmount)));
+            }
             case 38 -> {
                 if (!player.hasPermission("atrain.admin")) {
                     TextUtil.send(player, lang(player, "error.no_permission"));
@@ -276,9 +341,31 @@ public class GuiListener implements Listener {
                         "station_edit", stopId);
             }
             default -> {
-                if (isBackSlot(holder.getInventory(), slot)) gui.openStopList(player, 0);
+                if (isBackSlot(holder.getInventory(), slot)) {
+                    if (player.hasPermission("atrain.gui") || player.hasPermission("atrain.admin")) {
+                        gui.openStopList(player, 0);
+                    } else {
+                        player.closeInventory();
+                    }
+                }
             }
         }
+    }
+
+    private String fareModeLabel(Player player, FareMode mode) {
+        String key = switch (mode != null ? mode : FareMode.FREE) {
+            case FREE -> "station.fare_free";
+            case FLAT -> "station.fare_flat";
+            case PER_BLOCK -> "station.fare_per_block";
+        };
+        return lang(player, key);
+    }
+
+    private static String formatAmount(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) return "0";
+        return amount == Math.rint(amount)
+                ? String.valueOf((long) amount)
+                : String.format(Locale.ROOT, "%.2f", amount);
     }
 
     private void openLineManageForStop(Player player, Stop stop, GuiManager gui) {
@@ -413,6 +500,27 @@ public class GuiListener implements Listener {
                 gui.openConfirm(player, "delete_line", lineId,
                         lang(player, "gui.confirm.delete_line", Map.of("id", line.getDisplayName())),
                         "line_detail", lineId);
+            }
+            case 38 -> {
+                if (event.getClick() == ClickType.DROP || event.getClick() == ClickType.CONTROL_DROP) {
+                    int updated = plugin.getLineManager().applyFareToLine(lineId, FareMode.FREE, 0.0);
+                    TextUtil.send(player, lang(player, "line.fare_updated", Map.of(
+                            "line", TextUtil.escapePlain(line.getDisplayName()),
+                            "mode", lang(player, "station.fare_free"),
+                            "amount", "0",
+                            "count", String.valueOf(Math.max(0, updated)))));
+                    gui.openLineDetail(player, lineId, stopPage);
+                    return;
+                }
+                FareMode targetMode = (isPlainRightClick(event) || isShiftRightClick(event))
+                        ? FareMode.PER_BLOCK : FareMode.FLAT;
+                player.closeInventory();
+                plugin.getChatInputManager().setPending(player, ChatInputManager.Type.LINE_FARE_AMOUNT,
+                        lineId + "|" + targetMode.name());
+                TextUtil.send(player, lang(player, "line.fare_prompt", Map.of(
+                        "line", TextUtil.escapePlain(line.getDisplayName()),
+                        "mode", lang(player, targetMode == FareMode.PER_BLOCK ? "station.fare_per_block" : "station.fare_flat"))));
+                TextUtil.send(player, lang(player, "input.chat_hint"));
             }
             case 40 -> gui.openRecordSegmentSelect(player, lineId);
             case 50 -> gui.openLineReorder(player, lineId, 0);
@@ -963,9 +1071,19 @@ public class GuiListener implements Listener {
                 String nearestId = holder.get("nearest_stop_id");
                 if (nearestId != null) {
                     Stop stop = plugin.getStopManager().getStop(nearestId);
+                    if (stop == null) {
+                        TextUtil.send(player, "§c找不到該站點資料。");
+                        player.closeInventory();
+                        return;
+                    }
+                    if (!stop.canAccess(player.getUniqueId(), player.hasPermission("atrain.admin"))) {
+                        TextUtil.send(player, "<red>此為私人車站，您沒有存取權限。");
+                        player.closeInventory();
+                        return;
+                    }
                     String coords = holder.get("nearest_coords");
                     double dist = Double.parseDouble(holder.get("nearest_dist") != null ? holder.get("nearest_dist") : "999");
-                    String stopName = stop != null ? stop.getDisplayName() : nearestId;
+                    String stopName = stop.getDisplayName();
 
                     if (dist <= 15.0) {
                         TextUtil.send(player, "§a✔ 您已抵達【" + stopName + "】附近，已將此站設為搭乘起點站！");
@@ -1013,6 +1131,20 @@ public class GuiListener implements Listener {
         }
     }
 
+    private boolean canAccessStopOrDeny(Player player, String stopId) {
+        if (stopId == null) return false;
+        Stop stop = plugin.getStopManager().getStop(stopId);
+        if (stop == null) {
+            TextUtil.send(player, "§c找不到該站點資料。");
+            return false;
+        }
+        if (!stop.canAccess(player.getUniqueId(), player.hasPermission("atrain.admin"))) {
+            TextUtil.send(player, "<red>此為私人車站，您沒有存取權限。");
+            return false;
+        }
+        return true;
+    }
+
     private void handleGuideLineDetail(Player player, int slot, GuiHolder holder, GuiManager gui, InventoryClickEvent event) {
         if (isBackSlot(event.getInventory(), slot)) {
             gui.openGuideLineList(player, 0);
@@ -1021,6 +1153,10 @@ public class GuiListener implements Listener {
 
         String stopId = holder.get("stop_" + slot);
         if (stopId != null) {
+            if (!canAccessStopOrDeny(player, stopId)) {
+                player.closeInventory();
+                return;
+            }
             if (event.isRightClick()) {
                 gui.openGuidePlanner(player, null, stopId);
             } else {
@@ -1040,8 +1176,10 @@ public class GuiListener implements Listener {
             return;
         }
         if (slot == GuiSlots.NEXT_PAGE) {
+            boolean isAdmin = player.hasPermission("atrain.admin");
             long transferCount = plugin.getStopManager().getAllStops().stream()
-                    .filter(s -> plugin.getLineManager().getLinesAtStop(s.getId()).size() >= 2)
+                    .filter(s -> s.canAccess(player.getUniqueId(), isAdmin))
+                    .filter(s -> plugin.getLineManager().getLinesAtStop(s.getId()).size() >= 2 || !s.getKeyStations().isEmpty())
                     .count();
             if ((page + 1) * 28 < transferCount) {
                 gui.openGuideTransferList(player, page + 1);
@@ -1051,6 +1189,10 @@ public class GuiListener implements Listener {
 
         String stopId = holder.get("stop_" + slot);
         if (stopId != null) {
+            if (!canAccessStopOrDeny(player, stopId)) {
+                player.closeInventory();
+                return;
+            }
             if (event.isRightClick()) {
                 gui.openGuidePlanner(player, null, stopId);
             } else {
@@ -1073,6 +1215,10 @@ public class GuiListener implements Listener {
             case 15 -> gui.openGuideSelectStop(player, false, originId, destId, 0);
             case 22 -> {
                 if (originId != null && destId != null && !originId.equals(destId)) {
+                    if (!canAccessStopOrDeny(player, originId) || !canAccessStopOrDeny(player, destId)) {
+                        player.closeInventory();
+                        return;
+                    }
                     var plan = plugin.getRoutePlannerService().calculateRoute(originId, destId);
                     gui.openGuidePlannerResult(player, plan);
                 }
@@ -1098,13 +1244,23 @@ public class GuiListener implements Listener {
             gui.openGuideSelectStop(player, isOrigin, originId, destId, page - 1);
             return;
         }
-        if (slot == GuiSlots.NEXT_PAGE && (page + 1) * 28 < plugin.getStopManager().getAllStops().size()) {
-            gui.openGuideSelectStop(player, isOrigin, originId, destId, page + 1);
+        if (slot == GuiSlots.NEXT_PAGE) {
+            boolean isAdmin = player.hasPermission("atrain.admin");
+            long accessibleCount = plugin.getStopManager().getAllStops().stream()
+                    .filter(s -> s.canAccess(player.getUniqueId(), isAdmin))
+                    .count();
+            if ((page + 1) * 28 < accessibleCount) {
+                gui.openGuideSelectStop(player, isOrigin, originId, destId, page + 1);
+            }
             return;
         }
 
         String stopId = holder.get("stop_" + slot);
         if (stopId != null) {
+            if (!canAccessStopOrDeny(player, stopId)) {
+                player.closeInventory();
+                return;
+            }
             if (isOrigin) {
                 gui.openGuidePlanner(player, stopId, destId);
             } else {
@@ -1119,12 +1275,20 @@ public class GuiListener implements Listener {
 
         if (slot == 38) { // 🚀 開始即時導航
             if (originId != null && destId != null) {
+                if (!canAccessStopOrDeny(player, originId) || !canAccessStopOrDeny(player, destId)) {
+                    player.closeInventory();
+                    return;
+                }
                 var plan = plugin.getRoutePlannerService().calculateRoute(originId, destId);
                 plugin.getActiveNavigationManager().startNavigation(player, plan);
                 player.closeInventory();
             }
         } else if (slot == 40) { // 📢 分享至聊天室
             if (originId != null && destId != null) {
+                if (!canAccessStopOrDeny(player, originId) || !canAccessStopOrDeny(player, destId)) {
+                    player.closeInventory();
+                    return;
+                }
                 var plan = plugin.getRoutePlannerService().calculateRoute(originId, destId);
                 if (plan.found()) {
                     StringBuilder sb = new StringBuilder();

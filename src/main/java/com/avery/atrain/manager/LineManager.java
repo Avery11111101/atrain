@@ -1,7 +1,9 @@
 package com.avery.atrain.manager;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
+import com.avery.atrain.model.Stop;
 import org.bukkit.Location;
 
 import java.util.*;
@@ -152,5 +154,35 @@ public class LineManager {
             if (line.getStopIds().contains(stopId)) result.add(line);
         }
         return result;
+    }
+
+    /**
+     * 一次設定整條路線所有站點的票價模式與金額，並統一存檔與刷新地圖快取。
+     *
+     * @return 成功更新的站點數量；若路線或參數無效回傳 -1
+     */
+    public int applyFareToLine(String lineId, FareMode mode, double amount) {
+        Line line = getLine(lineId);
+        if (line == null || mode == null) return -1;
+        if (mode != FareMode.FREE && (!Double.isFinite(amount) || amount < 0.0 || amount > Stop.MAX_FARE)) {
+            return -1;
+        }
+        int updated = 0;
+        for (String stopId : line.getStopIds()) {
+            Stop stop = plugin.getStopManager().getStop(stopId);
+            if (stop == null) continue;
+            stop.setFareMode(mode);
+            if (mode == FareMode.FLAT) {
+                stop.setFlatFare(amount);
+            } else if (mode == FareMode.PER_BLOCK) {
+                stop.setFarePerBlock(amount);
+            }
+            updated++;
+        }
+        plugin.getDataStore().save();
+        if (plugin.getWebMapServer() != null) {
+            plugin.getWebMapServer().invalidateCache();
+        }
+        return updated;
     }
 }

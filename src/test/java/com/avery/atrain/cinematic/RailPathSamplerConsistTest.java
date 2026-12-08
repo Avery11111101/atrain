@@ -1,0 +1,263 @@
+package com.avery.atrain.cinematic;
+
+import com.avery.atrain.model.Stop;
+import com.avery.atrain.util.RailPathSampler;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Rail;
+import org.bukkit.util.Vector;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+public class RailPathSamplerConsistTest {
+
+    private static final double EPS = 1e-6;
+
+    /** 建立輕量級 World 代理，避免無伺服器環境呼叫 Location#distance 或 isChunkLoaded 失敗 */
+    private static World createStubWorld(String name) {
+        return (World) Proxy.newProxyInstance(
+                World.class.getClassLoader(),
+                new Class<?>[]{World.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getName" -> name;
+                    case "isChunkLoaded" -> false;
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "toString" -> "StubWorld(" + name + ")";
+                    default -> throw new UnsupportedOperationException("Unstubbed World method: " + method.getName());
+                });
+    }
+
+    @Test
+    @DisplayName("測試 RailPathSampler.totalLength 計算直行與轉彎路徑總長")
+    void testTotalLength() {
+        World world = createStubWorld("consist_test");
+        assertEquals(0.0, RailPathSampler.totalLength(null), EPS);
+        assertEquals(0.0, RailPathSampler.totalLength(List.of()), EPS);
+        assertEquals(0.0, RailPathSampler.totalLength(List.of(new Location(world, 0, 64, 0))), EPS);
+
+        List<Location> lPath = List.of(
+                new Location(world, 0, 64, 0),
+                new Location(world, 6, 64, 0),
+                new Location(world, 6, 64, 8)
+        );
+        assertEquals(14.0, RailPathSampler.totalLength(lPath), EPS);
+    }
+
+    @Test
+    @DisplayName("測試正距離內插與超過總長時鉗制於終點")
+    void testPositiveInterpolationAndClamp() {
+        World world = createStubWorld("consist_test");
+        List<Location> lPath = List.of(
+                new Location(world, 0, 64, 0),
+                new Location(world, 6, 64, 0),
+                new Location(world, 6, 64, 8)
+        );
+
+        // 第一段中點 (d = 3.0)
+        Location midFirst = RailPathSampler.sampleAtDistance(lPath, 3.0);
+        assertNotNull(midFirst);
+        assertEquals(3.0, midFirst.getX(), EPS);
+        assertEquals(64.0, midFirst.getY(), EPS);
+        assertEquals(0.0, midFirst.getZ(), EPS);
+        assertEquals(1.0, midFirst.getDirection().getX(), EPS);
+        assertEquals(0.0, midFirst.getDirection().getZ(), EPS);
+
+        // 第二段中點 (d = 6.0 + 4.0 = 10.0)
+        Location midSecond = RailPathSampler.sampleAtDistance(lPath, 10.0);
+        assertNotNull(midSecond);
+        assertEquals(6.0, midSecond.getX(), EPS);
+        assertEquals(64.0, midSecond.getY(), EPS);
+        assertEquals(4.0, midSecond.getZ(), EPS);
+        assertEquals(0.0, midSecond.getDirection().getX(), EPS);
+        assertEquals(1.0, midSecond.getDirection().getZ(), EPS);
+
+        // 超過總長應鉗制於終點 (6, 64, 8)
+        Location atEnd = RailPathSampler.sampleAtDistance(lPath, 14.0);
+        Location beyondEnd = RailPathSampler.sampleAtDistance(lPath, 42.0);
+        assertNotNull(atEnd);
+        assertNotNull(beyondEnd);
+        assertEquals(6.0, atEnd.getX(), EPS);
+        assertEquals(8.0, atEnd.getZ(), EPS);
+        assertEquals(6.0, beyondEnd.getX(), EPS);
+        assertEquals(64.0, beyondEnd.getY(), EPS);
+        assertEquals(8.0, beyondEnd.getZ(), EPS);
+    }
+
+    @Test
+    @DisplayName("測試負距離外推 (-1.4, -2.8, -4.2) 保持精確 1.4 格間距且不重疊")
+    void testNegativeExtrapolationConsistSpacing() {
+        World world = createStubWorld("consist_test");
+        List<Location> path = List.of(
+                new Location(world, 10.5, 64.0, 20.5),
+                new Location(world, 20.5, 64.0, 20.5),
+                new Location(world, 20.5, 64.0, 30.5)
+        );
+        verifyTrailingConsistCars(path, 1.4, new Vector(1.0, 0.0, 0.0));
+    }
+
+    @Test
+    @DisplayName("測試斜向起點切線之負距離外推保持 1.4 格間距並與起點切線方向相反")
+    void testDiagonalNegativeExtrapolation() {
+        World world = createStubWorld("consist_test");
+        List<Location> diagonalPath = List.of(
+                new Location(world, 0.0, 64.0, 0.0),
+                new Location(world, 3.0, 64.0, 4.0),
+                new Location(world, 8.0, 64.0, 4.0)
+        );
+        verifyTrailingConsistCars(diagonalPath, 1.4, new Vector(0.6, 0.0, 0.8));
+    }
+
+    private void verifyTrailingConsistCars(List<Location> path, double spacing, Vector expectedStartTangent) {
+        Location[] cars = new Location[]{
+                RailPathSampler.sampleAtDistance(path, 0.0),
+                RailPathSampler.sampleAtDistance(path, -spacing),
+                RailPathSampler.sampleAtDistance(path, -2.0 * spacing),
+                RailPathSampler.sampleAtDistance(path, -3.0 * spacing)
+        };
+
+        for (Location car : cars) {
+            assertNotNull(car);
+        }
+
+        // 相鄰車廂間距皆為 1.4 格，且頭車到第 k 節距離為 k * 1.4
+        for (int i = 0; i < cars.length - 1; i++) {
+            assertEquals(spacing, cars[i].distance(cars[i + 1]), EPS,
+                    "相鄰車廂間距應等於 " + spacing);
+        }
+        for (int i = 1; i < cars.length; i++) {
+            assertEquals(i * spacing, cars[0].distance(cars[i]), EPS,
+                    "第 " + (i + 1) + " 節與頭車距離應為 " + (i * spacing));
+
+            Vector offsetFromHead = cars[i].toVector().subtract(cars[0].toVector());
+            assertEquals(-i * spacing, offsetFromHead.dot(expectedStartTangent), EPS,
+                    "外推位移應精準沿起點切線反方向");
+            Vector unitOffset = offsetFromHead.clone().normalize();
+            assertEquals(-expectedStartTangent.getX(), unitOffset.getX(), EPS);
+            assertEquals(0.0, unitOffset.getY(), EPS);
+            assertEquals(-expectedStartTangent.getZ(), unitOffset.getZ(), EPS);
+        }
+
+        // 任兩節車廂座標不重疊
+        for (int i = 0; i < cars.length; i++) {
+            for (int j = i + 1; j < cars.length; j++) {
+                assertTrue(cars[i].distance(cars[j]) >= spacing - EPS,
+                        "第 " + (i + 1) + " 與第 " + (j + 1) + " 節車廂不得重疊");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("測試進站前 90 度彎道可延伸至長月台最後一格金磚最前端")
+    void testExtendToPlatformEndFollowsCurveToFrontmostGoldBlock() {
+        Map<String, Material> types = new HashMap<>();
+        Map<String, Rail.Shape> shapes = new HashMap<>();
+        World[] worldRef = new World[1];
+
+        class Helper {
+            String key(int x, int y, int z) {
+                return x + "," + y + "," + z;
+            }
+
+            void putRail(int x, int y, int z, Material mat, Rail.Shape shape) {
+                String k = key(x, y, z);
+                types.put(k, mat);
+                shapes.put(k, shape);
+            }
+
+            Block blockAt(int x, int y, int z) {
+                String k = key(x, y, z);
+                Material mat = types.getOrDefault(k, Material.AIR);
+                Rail.Shape shape = shapes.get(k);
+                BlockData data = shape == null ? null : (BlockData) Proxy.newProxyInstance(
+                        Rail.class.getClassLoader(),
+                        new Class<?>[]{Rail.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getShape" -> shape;
+                            case "getMaterial" -> mat;
+                            default -> throw new UnsupportedOperationException("Unstubbed Rail method: " + method.getName());
+                        });
+                return (Block) Proxy.newProxyInstance(
+                        Block.class.getClassLoader(),
+                        new Class<?>[]{Block.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getX" -> x;
+                            case "getY" -> y;
+                            case "getZ" -> z;
+                            case "getWorld" -> worldRef[0];
+                            case "getType" -> mat;
+                            case "getBlockData" -> data;
+                            case "getRelative" -> {
+                                if (args.length == 1 && args[0] instanceof BlockFace face) {
+                                    yield blockAt(x + face.getModX(), y + face.getModY(), z + face.getModZ());
+                                }
+                                yield blockAt(x + ((Number) args[0]).intValue(), y + ((Number) args[1]).intValue(), z + ((Number) args[2]).intValue());
+                            }
+                            case "equals" -> {
+                                if (!(args[0] instanceof Block other)) yield false;
+                                yield other.getX() == x && other.getY() == y && other.getZ() == z;
+                            }
+                            case "hashCode" -> k.hashCode();
+                            default -> throw new UnsupportedOperationException("Unstubbed Block method: " + method.getName());
+                        });
+            }
+        }
+        Helper h = new Helper();
+        worldRef[0] = (World) Proxy.newProxyInstance(
+                World.class.getClassLoader(),
+                new Class<?>[]{World.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getName" -> "curve_platform";
+                    case "isChunkLoaded" -> true;
+                    case "getBlockAt" -> {
+                        if (args.length == 3) {
+                            yield h.blockAt(((Number) args[0]).intValue(), ((Number) args[1]).intValue(), ((Number) args[2]).intValue());
+                        }
+                        Location loc = (Location) args[0];
+                        yield h.blockAt(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
+                    }
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> throw new UnsupportedOperationException("Unstubbed World method: " + method.getName());
+                });
+        World world = worldRef[0];
+
+        // 進站路徑從 +Z 往 -Z 行駛，於 (0, 64, 0) 進行 90 度彎道轉向 +X 進入 20 格金磚月台
+        h.putRail(0, 64, 2, Material.POWERED_RAIL, Rail.Shape.NORTH_SOUTH);
+        h.putRail(0, 64, 1, Material.POWERED_RAIL, Rail.Shape.NORTH_SOUTH);
+        h.putRail(0, 64, 0, Material.RAIL, Rail.Shape.SOUTH_EAST);
+        Stop stop = new Stop("test_stop", "Test Stop", "curve_platform");
+        for (int x = 1; x <= 20; x++) {
+            h.putRail(x, 64, 0, Material.POWERED_RAIL, Rail.Shape.EAST_WEST);
+            stop.addGoldBlock(x, 63, 0);
+        }
+
+        List<Location> approachPath = List.of(
+                new Location(world, 0.5, 64.0, 2.5),
+                new Location(world, 0.5, 64.0, 1.5),
+                new Location(world, 0.5, 64.0, 0.5)
+        );
+        List<Location> extended = RailPathSampler.extendToPlatformEnd(approachPath, stop);
+        assertNotNull(extended);
+        Location headEnd = extended.get(extended.size() - 1);
+        assertTrue(headEnd.getX() >= 20.8, "頭車應延伸至最後一格金磚前緣 (>=20.8)，實際為 " + headEnd.getX());
+        assertEquals(0.5, headEnd.getZ(), 0.05);
+        assertTrue(stop.containsRail(headEnd), "頭車停靠終點必須仍在月台金磚範圍內");
+
+        double total = RailPathSampler.totalLength(extended);
+        Location trailingCar = RailPathSampler.sampleAtDistance(extended, total - 1.4);
+        assertNotNull(trailingCar);
+        assertTrue(stop.containsRail(trailingCar), "第二節車廂應接續停在月台金磚內");
+    }
+}

@@ -86,13 +86,26 @@ public class ConfigManager {
     public boolean isCinematicTransitEnabled() { return config.getBoolean("settings.cinematic_transit", true); }
     public int getDefaultSegmentSeconds() { return Math.max(5, config.getInt("settings.default_segment_seconds", 30)); }
     public boolean isCinematicSoundEnabled() { return config.getBoolean("settings.cinematic_sound", true); }
+    public float getCinematicSoundVolume() {
+        double v = config.getDouble("settings.cinematic_sound_volume", 0.25);
+        if (!Double.isFinite(v)) return 0.25f;
+        return (float) Math.max(0.0, Math.min(1.0, v));
+    }
+    public int getCinematicSoundIntervalTicks() {
+        return Math.max(4, config.getInt("settings.cinematic_sound_interval_ticks", 18));
+    }
     public boolean isCinematicCountdownEnabled() { return config.getBoolean("settings.cinematic_countdown", true); }
     public void setCinematicCountdownEnabled(boolean enabled) {
         config.set("settings.cinematic_countdown", enabled);
         plugin.saveConfig();
     }
     public int getTrainMaxCars() { return Math.max(1, config.getInt("settings.train_max_cars", 4)); }
-    public double getTrainCoupleDistance() { return config.getDouble("settings.train_couple_distance", 1.6); }
+    public double getTrainCoupleDistance() { return config.getDouble("settings.train_couple_distance", 2.0); }
+
+    public boolean isTrainConsistEnabled() { return config.getBoolean("train-consist.enabled", true); }
+    public int getTrainConsistMaxCars() { return Math.max(1, config.getInt("train-consist.max-cars", 4)); }
+    public double getTrainConsistCarSpacing() { return Math.max(1.2, config.getDouble("train-consist.car-spacing", 1.6)); }
+    public int getTrainConsistMinCoupleDwellTicks() { return Math.max(0, config.getInt("train-consist.min-couple-dwell-ticks", 40)); }
     public int getSpawnDelay() { return config.getInt("settings.cart_spawn_delay", 40); }
     public int getDepartureDelay() { return config.getInt("settings.cart_departure_delay", 80); }
     public int getDefaultDwellTime() { return config.getInt("settings.default_dwell_time", 80); }
@@ -126,5 +139,16 @@ public class ConfigManager {
         config.set("hang_rail.enabled", enabled);
         plugin.saveConfig();
     }
+
+    public boolean isWebMapEnabled() { return config.getBoolean("web-map.enabled", true); }
+    public String getWebMapHost() { return config.getString("web-map.host", "127.0.0.1"); }
+    public int getWebMapPort() { return config.getInt("web-map.port", 8765); }
+    public String getWebMapTitle() { return config.getString("web-map.title", "Atrain 鐵路路線圖"); }
+    public boolean isWebMapIncludePrivateStations() {
+        return config.getBoolean("web-map.include-private-stations", false);
+    }
+
+    public boolean isEconomyEnabled() { return config.getBoolean("economy.enabled", true); }
+    public boolean isEconomyPayStationOwner() { return config.getBoolean("economy.pay-station-owner", true); }
 }
 

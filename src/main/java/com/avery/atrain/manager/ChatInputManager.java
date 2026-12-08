@@ -15,9 +15,11 @@ public class ChatInputManager {
         STOP_KEY_STATION,
         STOP_KEY_DIRECTION,
         STOP_ADMIN_INFO,
+        STOP_FARE_AMOUNT,
         LINE_CREATE,
         LINE_RENAME,
         LINE_COLOR,
+        LINE_FARE_AMOUNT,
         SPEED_BLOCK_SPEED
     }
 

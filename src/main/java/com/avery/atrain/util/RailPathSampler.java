@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 
@@ -57,6 +58,207 @@ public final class RailPathSampler {
         return densifyAndSnap(raw);
     }
 
+    /**
+     * 沿進站方向將路徑終點延伸至目標站點金塊的最前端，讓多節車廂編組停靠時能盡可能全部落在月台金塊內。
+     */
+    public static List<Location> extendToPlatformEnd(List<Location> path, Stop targetStop) {
+        if (path == null || path.size() < 2 || targetStop == null) {
+            return path;
+        }
+        Location end = path.get(path.size() - 1);
+        if (end == null || end.getWorld() == null) {
+            return path;
+        }
+        World world = end.getWorld();
+        if (!world.isChunkLoaded(end.getBlockX() >> 4, end.getBlockZ() >> 4)) {
+            return path;
+        }
+        Vector dir = null;
+        for (int i = path.size() - 2; i >= 0; i--) {
+            Location prev = path.get(i);
+            if (prev != null && Objects.equals(prev.getWorld(), world)) {
+                Vector diff = end.toVector().subtract(prev.toVector());
+                diff.setY(0);
+                if (diff.lengthSquared() > 1e-4) {
+                    dir = diff.normalize();
+                    break;
+                }
+            }
+        }
+        if (dir == null) {
+            return path;
+        }
+
+        Block currentRail = RailUtil.findRailBlock(end);
+        if (currentRail == null) {
+            currentRail = RailUtil.findNearestRailBlock(end, 1);
+        }
+        if (currentRail == null) {
+            return path;
+        }
+
+        List<Location> extended = new ArrayList<>(path);
+        Set<String> visited = new HashSet<>();
+        String startKey = RailUtil.blockKey(currentRail);
+        if (startKey != null) visited.add(startKey);
+        for (int i = path.size() - 2; i >= Math.max(0, path.size() - 12); i--) {
+            Location prevLoc = path.get(i);
+            Block prevRail = RailUtil.findRailBlock(prevLoc);
+            if (prevRail != null) {
+                String prevKey = RailUtil.blockKey(prevRail);
+                if (prevKey != null) visited.add(prevKey);
+            }
+        }
+
+        boolean enteredPlatform = targetStop.containsRail(end);
+        int lastPlatformSize = enteredPlatform ? extended.size() : -1;
+
+        for (int step = 0; step < 64; step++) {
+            Block nextRail = findNextPlatformRail(currentRail, dir, targetStop, visited);
+            if (nextRail == null) break;
+            if (!world.isChunkLoaded(nextRail.getX() >> 4, nextRail.getZ() >> 4)) break;
+            String nextKey = RailUtil.blockKey(nextRail);
+            if (nextKey == null || !visited.add(nextKey)) break;
+
+            Location nextLoc = RailUtil.cartPositionOnRail(nextRail);
+            boolean onPlatform = targetStop.containsRail(nextLoc);
+            if (!onPlatform) {
+                if (enteredPlatform || step >= 6) break;
+            } else {
+                enteredPlatform = true;
+            }
+
+            Location curLoc = RailUtil.cartPositionOnRail(currentRail);
+            Vector stepDir = nextLoc.toVector().subtract(curLoc.toVector());
+            stepDir.setY(0);
+            if (stepDir.lengthSquared() > 1e-4) {
+                dir = stepDir.normalize();
+            }
+            extended.add(nextLoc);
+            if (onPlatform) {
+                lastPlatformSize = extended.size();
+            }
+            currentRail = nextRail;
+        }
+
+        if (lastPlatformSize < 0) {
+            return path;
+        }
+        if (lastPlatformSize < extended.size()) {
+            extended = new ArrayList<>(extended.subList(0, lastPlatformSize));
+        }
+        // 讓頭車停在最後一格金磚的前緣（+0.35 格內），為多節編組尾車預留最大進站空間
+        Location tailEnd = extended.get(extended.size() - 1);
+        if (tailEnd != null && dir != null && dir.lengthSquared() > 1e-4) {
+            Location frontEdge = tailEnd.clone().add(dir.clone().multiply(0.35));
+            if (targetStop.containsRail(frontEdge)) {
+                extended.add(frontEdge);
+            }
+        }
+        if (extended.size() == path.size()) {
+            return path;
+        }
+        return densifyAndSnap(extended);
+    }
+
+    /**
+     * 沿目前軌道尋找下一格前進軌道（支援進站 90 度彎道與上下坡，並優先進入目標站點金磚月台）。
+     */
+    private static Block findNextPlatformRail(Block current, Vector dir, Stop targetStop, Set<String> visited) {
+        if (current == null || current.getWorld() == null) return null;
+        World world = current.getWorld();
+        Location curLoc = RailUtil.cartPositionOnRail(current);
+        List<Vector> connectedDirs = RailUtil.getRailDirections(curLoc);
+        boolean enforceConnected = connectedDirs != null && !connectedDirs.isEmpty();
+
+        Block best = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    if (dx != 0 && dz != 0) continue;
+                    if (dx == 0 && dz == 0) continue;
+                    int nx = current.getX() + dx;
+                    int nz = current.getZ() + dz;
+                    if (!world.isChunkLoaded(nx >> 4, nz >> 4)) continue;
+                    Block candidate = world.getBlockAt(nx, current.getY() + dy, nz);
+                    if (!RailUtil.isRailMaterial(candidate.getType())) continue;
+
+                    String key = RailUtil.blockKey(candidate);
+                    if (key == null || visited.contains(key)) continue;
+
+                    boolean matchesShape = false;
+                    if (enforceConnected) {
+                        for (Vector cDir : connectedDirs) {
+                            if (Math.round(cDir.getX()) == dx && Math.round(cDir.getZ()) == dz) {
+                                matchesShape = true;
+                                break;
+                            }
+                        }
+                        if (!matchesShape) continue;
+                    }
+
+                    Vector stepHoriz = new Vector(dx, 0, dz).normalize();
+                    double dot = dir != null && dir.lengthSquared() > 1e-4 ? stepHoriz.dot(dir) : 0.0;
+                    if (!enforceConnected && dot < -0.5) continue;
+
+                    Location candLoc = RailUtil.cartPositionOnRail(candidate);
+                    boolean onPlatform = targetStop.containsRail(candLoc);
+                    double score = (onPlatform ? 1000.0 : 0.0) + (matchesShape ? 100.0 : 0.0) + dot;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = candidate;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 若頭車實際停靠位置因延伸停靠而位於目前站點金塊的更前方，則從實際頭車位置銜接路徑，避免發車第一 tick 往回瞬移。
+     */
+    public static List<Location> alignPathStart(List<Location> path, Location actualHeadLoc, Stop currentStop) {
+        if (path == null || path.size() < 2 || actualHeadLoc == null || actualHeadLoc.getWorld() == null) {
+            return path;
+        }
+        if (currentStop != null && !currentStop.containsRail(actualHeadLoc)) {
+            return path;
+        }
+        Location p0 = path.get(0);
+        if (p0 == null || !Objects.equals(p0.getWorld(), actualHeadLoc.getWorld())) {
+            return path;
+        }
+        if (p0.distanceSquared(actualHeadLoc) < 0.04) {
+            return path;
+        }
+
+        int nearestIdx = 0;
+        double bestDistSq = Double.MAX_VALUE;
+        for (int i = 0; i < path.size() - 1; i++) {
+            Location pt = path.get(i);
+            if (pt == null || !Objects.equals(pt.getWorld(), actualHeadLoc.getWorld())) continue;
+            double d = pt.distanceSquared(actualHeadLoc);
+            if (d < bestDistSq) {
+                bestDistSq = d;
+                nearestIdx = i;
+            }
+        }
+        if (nearestIdx == 0 || bestDistSq > 4.0) {
+            return path;
+        }
+
+        List<Location> trimmed = new ArrayList<>();
+        Location snappedStart = snapToRailHeight(actualHeadLoc);
+        trimmed.add(snappedStart != null ? snappedStart : actualHeadLoc.clone());
+        for (int i = nearestIdx + 1; i < path.size(); i++) {
+            trimmed.add(path.get(i));
+        }
+        return trimmed.size() >= 2 ? trimmed : path;
+    }
+
     private static Location snapToRail(Location loc) {
         if (loc == null) return null;
         // 避免在未加載區塊中同步尋找方塊，這會觸發區塊載入並可能導致主線程卡死（Watchdog 判定為 Infinite Loop）
@@ -81,7 +283,10 @@ public final class RailPathSampler {
         if (!loc.getWorld().isChunkLoaded(chunkX, chunkZ)) {
             return loc.clone();
         }
-        Block rail = RailUtil.findNearestRailBlock(loc, 4);
+        Block rail = RailUtil.findRailBlock(loc);
+        if (rail == null) {
+            rail = RailUtil.findNearestRailBlock(loc, 1);
+        }
         if (rail != null) {
             double y = rail.getY();
             if (rail.getBlockData() instanceof org.bukkit.block.data.Rail r) {
@@ -379,6 +584,98 @@ public final class RailPathSampler {
             acc += segLen[i];
         }
         return snapToRailHeight(path.get(path.size() - 1).clone());
+    }
+
+    /**
+     * 計算路徑的累計 3D 弧長（無效或少於 2 個點時回傳 0.0）。
+     */
+    public static double totalLength(List<Location> path) {
+        if (path == null || path.size() < 2) return 0.0;
+        double total = 0.0;
+        for (int i = 0; i < path.size() - 1; i++) {
+            Location a = path.get(i);
+            Location b = path.get(i + 1);
+            if (a == null || b == null || !Objects.equals(a.getWorld(), b.getWorld())) {
+                continue;
+            }
+            total += a.distance(b);
+        }
+        return total;
+    }
+
+    /**
+     * 依指定弧長（方塊距離）沿路徑取樣座標：
+     * - distance <= 0：自起點沿起點至第二點的水平反方向外推 |distance| 格並維持起點 Y。
+     * - distance >= totalLength：回傳終點複本。
+     * - 其餘區間依弧長比例線性內插，並於支援世界資訊時執行 {@link #snapToRailHeight(Location)}。
+     */
+    public static Location sampleAtDistance(List<Location> path, double distance) {
+        if (path == null || path.isEmpty()) return null;
+        if (path.size() == 1) {
+            Location only = path.get(0);
+            return only == null ? null : only.clone();
+        }
+
+        if (distance <= 0.0) {
+            Location p0 = path.get(0);
+            if (p0 == null) return null;
+            Location p1 = path.get(1);
+            Location out = p0.clone();
+            if (p1 != null && Objects.equals(p0.getWorld(), p1.getWorld())) {
+                double dx = p1.getX() - p0.getX();
+                double dz = p1.getZ() - p0.getZ();
+                double horizLen = Math.hypot(dx, dz);
+                if (horizLen > 1e-6) {
+                    double ux = dx / horizLen;
+                    double uz = dz / horizLen;
+                    double back = Math.abs(distance);
+                    out.setX(p0.getX() - ux * back);
+                    out.setZ(p0.getZ() - uz * back);
+                    out.setY(p0.getY());
+                    out.setDirection(new Vector(ux, 0.0, uz));
+                }
+            }
+            return out;
+        }
+
+        double[] segLen = new double[path.size() - 1];
+        double total = 0.0;
+        for (int i = 0; i < path.size() - 1; i++) {
+            Location a = path.get(i);
+            Location b = path.get(i + 1);
+            if (a != null && b != null && Objects.equals(a.getWorld(), b.getWorld())) {
+                segLen[i] = a.distance(b);
+            }
+            total += segLen[i];
+        }
+
+        Location last = path.get(path.size() - 1);
+        if (distance >= total || total < 0.001) {
+            return last == null ? null : last.clone();
+        }
+
+        double acc = 0.0;
+        for (int i = 0; i < segLen.length; i++) {
+            if (acc + segLen[i] >= distance) {
+                Location a = path.get(i);
+                Location b = path.get(i + 1);
+                if (a == null || b == null) continue;
+                double local = segLen[i] < 0.001 ? 0.0 : (distance - acc) / segLen[i];
+                Location out = new Location(a.getWorld(),
+                        a.getX() + (b.getX() - a.getX()) * local,
+                        a.getY() + (b.getY() - a.getY()) * local,
+                        a.getZ() + (b.getZ() - a.getZ()) * local);
+                Location snapped = out.getWorld() != null ? snapToRailHeight(out) : out;
+                if (snapped == null) snapped = out;
+                Vector dir = b.toVector().subtract(a.toVector());
+                if (dir.lengthSquared() > 0.0001) {
+                    snapped.setDirection(dir);
+                }
+                return snapped;
+            }
+            acc += segLen[i];
+        }
+        return last == null ? null : last.clone();
     }
 
     public static double easeInOut(double t) {

@@ -3,6 +3,7 @@ package com.avery.atrain.train;
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.model.SpeedBlock;
 import com.avery.atrain.model.Stop;
+import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.util.RailUtil;
 import com.avery.atrain.util.StationUtil;
 import com.avery.atrain.util.TextUtil;
@@ -17,6 +18,7 @@ import org.bukkit.util.Vector;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -47,6 +49,8 @@ public class TrainController {
     private final Map<UUID, Vector> departHeading = new HashMap<>();
     /** 上車發車去重：已排程待發的 cartId */
     private final Set<UUID> launching = new HashSet<>();
+    /** 當站已付費乘客名單：cartId -> 已於本站驗票付費的 playerId */
+    private final Map<UUID, Set<UUID>> paidPassengersByCart = new HashMap<>();
     /** 列車群組持久速度狀態（TrainCarts 風格 speedLimit + motionSpeed） */
     private final Map<String, TrainGroupState> groupStates = new HashMap<>();
 
@@ -72,7 +76,14 @@ public class TrainController {
         mustLeave.clear();
         departHeading.clear();
         launching.clear();
+        paidPassengersByCart.clear();
         groupStates.clear();
+    }
+
+    public void markPassengerPaid(UUID cartId, UUID playerId) {
+        if (cartId != null && playerId != null) {
+            paidPassengersByCart.computeIfAbsent(cartId, k -> new HashSet<>()).add(playerId);
+        }
     }
 
     /**
@@ -82,7 +93,53 @@ public class TrainController {
      */
     public void onBoard(RideableMinecart cart, Player player) {
         if (!plugin.getConfigManager().isTrainControlEnabled()) return;
+        if (cart == null || !cart.isValid() || cart.isDead()) return;
         if (TrainTaskRegistry.get(cart) != null) return; // 路線導引接管中，不搶控
+        if (player != null) {
+            markPassengerPaid(cart.getUniqueId(), player.getUniqueId());
+        }
+
+        List<RideableMinecart> group = groupContaining(cart);
+        long maxUntil = Long.MIN_VALUE;
+        Vector heading = null;
+        for (RideableMinecart c : group) {
+            Long until = dwellUntil.get(c.getUniqueId());
+            if (until != null && until > maxUntil) {
+                maxUntil = until;
+            }
+            if (heading == null) {
+                heading = departHeading.get(c.getUniqueId());
+            }
+        }
+
+        if (maxUntil > tick) {
+            long effectiveUntil = maxUntil;
+            if (plugin.getConfigManager().isTrainConsistEnabled()) {
+                int minCoupleDwell = plugin.getConfigManager().getTrainConsistMinCoupleDwellTicks();
+                if (minCoupleDwell > 0 && (maxUntil - tick) < minCoupleDwell) {
+                    effectiveUntil = tick + minCoupleDwell;
+                    for (RideableMinecart c : group) {
+                        dwellUntil.put(c.getUniqueId(), effectiveUntil);
+                        if (heading != null) {
+                            departHeading.putIfAbsent(c.getUniqueId(), heading.clone());
+                        }
+                    }
+                    freeze(group);
+                    String sec = String.valueOf((int) Math.ceil(minCoupleDwell / 20.0));
+                    notifyPassengers(group, "train.dwelling", sec);
+                    if (player != null && !cart.getPassengers().contains(player)) {
+                        String msg = plugin.getLanguageManager().get(player, "train.dwelling", Map.of("sec", sec));
+                        player.sendActionBar(TextUtil.component(msg));
+                    }
+                }
+            }
+            dwellUntil.putIfAbsent(cart.getUniqueId(), effectiveUntil);
+            if (heading != null) {
+                departHeading.putIfAbsent(cart.getUniqueId(), heading.clone());
+            }
+            return;
+        }
+
         if (!launching.add(cart.getUniqueId())) return;   // 同 tick 多人上車去重
         Bukkit.getScheduler().runTask(plugin, () -> {
             launching.remove(cart.getUniqueId());
@@ -94,7 +151,8 @@ public class TrainController {
         if (!cart.isValid() || cart.isDead()) return;
         if (!cart.getPassengers().contains(player)) return; // 已下車就不發
         if (!RailUtil.isOnRail(cart.getLocation())) return;
-        if (dwellUntil.containsKey(cart.getUniqueId())) return; // 停靠倒數中不插隊
+        List<RideableMinecart> group = groupContaining(cart);
+        if (isGroupDwelling(group)) return; // 停靠倒數中不插隊
         // 已在移動中不覆寫速度：避免行駛中上車造成急轉 / 倒車
         Vector cv = cart.getVelocity();
         if (cv.getX() * cv.getX() + cv.getZ() * cv.getZ() > 0.0064) return;
@@ -112,7 +170,6 @@ public class TrainController {
 
         // 從站點發車：對整列（coupling 群組）標記 mustLeave，避免站內發車立刻又被
         // auto_stop 停回（含車頭超出月台金磚的長編組）。
-        List<RideableMinecart> group = groupContaining(cart);
         Stop groupStop = null;
         for (RideableMinecart c : group) {
             Stop s = plugin.getStopManager().getStopAtRail(c.getLocation());
@@ -121,6 +178,7 @@ public class TrainController {
         if (groupStop != null) {
             for (RideableMinecart c : group) mustLeave.put(c.getUniqueId(), groupStop.getId());
         }
+        clearConsistAttachHints(group);
 
         double cruise = plugin.getConfigManager().getCartSpeed();
         double curve = plugin.getConfigManager().getCurveSpeed();
@@ -130,6 +188,7 @@ public class TrainController {
         double speed = computeEffectiveTarget(group, state, slow, cruise, curve, heading);
         state.setSpeedLimit(speed);
         state.setMotionSpeed(speed);
+        clearConsistAttachHints(group);
 
         cart.setMaxSpeed(Math.max(speed, 0.1));
         Vector moveDir = RailUtil.pickForwardDirection(cart.getLocation(), dir);
@@ -142,15 +201,14 @@ public class TrainController {
     /** 找出包含指定礦車的連結群組（重用 groupCarts，供上車發車時整列標記） */
     private List<RideableMinecart> groupContaining(RideableMinecart seed) {
         List<RideableMinecart> onRail = new ArrayList<>();
-        for (RideableMinecart c : plugin.activeManagedCarts) {
-            if (!c.isValid() || c.isDead()) continue;
+        boolean seedIncluded = false;
+        for (RideableMinecart c : collectActiveOnRailCarts()) {
             if (!c.getWorld().equals(seed.getWorld())) continue;
-            if (TrainTaskRegistry.get(c) != null) continue;
-            if (plugin.getCinematicTransitManager() != null
-                    && plugin.getCinematicTransitManager().isManaged(c)) continue;
-            if (plugin.getRouteRecordingManager() != null
-                    && plugin.getRouteRecordingManager().isRecordingCart(c.getUniqueId())) continue;
-            if (RailUtil.isOnRail(c.getLocation())) onRail.add(c);
+            onRail.add(c);
+            if (c.getUniqueId().equals(seed.getUniqueId())) seedIncluded = true;
+        }
+        if (!seedIncluded && seed.isValid() && !seed.isDead() && RailUtil.isOnRail(seed.getLocation())) {
+            onRail.add(seed);
         }
         for (List<RideableMinecart> g : groupCarts(onRail)) {
             for (RideableMinecart c : g) {
@@ -160,6 +218,126 @@ public class TrainController {
         List<RideableMinecart> single = new ArrayList<>();
         single.add(seed);
         return single;
+    }
+
+    private List<RideableMinecart> collectActiveOnRailCarts() {
+        List<RideableMinecart> onRail = new ArrayList<>();
+        for (RideableMinecart c : plugin.activeManagedCarts) {
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            if (TrainTaskRegistry.get(c) != null) continue;
+            if (plugin.getCinematicTransitManager() != null
+                    && plugin.getCinematicTransitManager().isManaged(c)) continue;
+            if (plugin.getRouteRecordingManager() != null
+                    && plugin.getRouteRecordingManager().isRecordingCart(c.getUniqueId())) continue;
+            if (RailUtil.isOnRail(c.getLocation())) onRail.add(c);
+        }
+        return onRail;
+    }
+
+    /** 取得指定礦車所屬物理編組內的所有有效礦車 */
+    public List<RideableMinecart> getGroupCarts(UUID cartId) {
+        if (cartId == null) return List.of();
+        RideableMinecart target = null;
+        for (RideableMinecart c : plugin.activeManagedCarts) {
+            if (c != null && cartId.equals(c.getUniqueId()) && c.isValid() && !c.isDead()) {
+                target = c;
+                break;
+            }
+        }
+        if (target == null) {
+            Entity entity = Bukkit.getEntity(cartId);
+            if (entity instanceof RideableMinecart r && r.isValid() && !r.isDead()) {
+                target = r;
+            }
+        }
+        if (target == null) return List.of();
+        List<RideableMinecart> group = groupContaining(target);
+        List<RideableMinecart> valid = new ArrayList<>(group.size());
+        for (RideableMinecart c : group) {
+            if (c != null && c.isValid() && !c.isDead()) {
+                valid.add(c);
+            }
+        }
+        return valid.isEmpty() ? List.of(target) : Collections.unmodifiableList(valid);
+    }
+
+    /** 檢查指定礦車所屬物理編組內是否仍有任一玩家乘客 */
+    public boolean isGroupOccupied(UUID cartId) {
+        for (RideableMinecart c : getGroupCarts(cartId)) {
+            if (!c.isValid() || c.isDead()) continue;
+            for (Entity e : c.getPassengers()) {
+                if (e instanceof Player) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 若指定礦車所屬群組當前正於某站點停靠倒數中，回傳該停靠站點 */
+    public Stop getDwellingStop(UUID cartId) {
+        if (cartId == null || !plugin.getConfigManager().isTrainControlEnabled()) return null;
+        List<RideableMinecart> group = getGroupCarts(cartId);
+        if (group.isEmpty() || !isGroupDwelling(group)) return null;
+        return stopAtHead(group);
+    }
+
+    /** 檢查指定站點與方向上是否存在正在停靠倒數且未滿編的物理編組 */
+    public boolean isGroupDwellingAt(Stop stop, TravelDirection dir, int maxCars) {
+        return !findDwellingGroupAt(stop, dir, maxCars).isEmpty();
+    }
+
+    /** 找出指定站點與方向上正在停靠倒數且未滿 {@code maxCars} 的物理編組（車頭至車尾排序） */
+    public List<RideableMinecart> findDwellingGroupAt(Stop stop, TravelDirection dir, int maxCars) {
+        if (!plugin.getConfigManager().isTrainControlEnabled()) return List.of();
+        if (stop == null || maxCars <= 0) return List.of();
+
+        List<RideableMinecart> onRail = collectActiveOnRailCarts();
+        if (onRail.isEmpty()) return List.of();
+
+        boolean hasReturnPlatform = !stop.getReturnGoldBlocks().isEmpty();
+        for (List<RideableMinecart> group : groupCarts(onRail)) {
+            if (group.size() >= maxCars) continue;
+            if (!isGroupDwelling(group)) continue;
+            if (!matchesStopAndDirection(group, stop, dir, hasReturnPlatform)) continue;
+
+            Vector heading = groupDepartHeading(group);
+            List<RideableMinecart> ordered = new ArrayList<>(group);
+            if (heading.lengthSquared() > 0.0001) {
+                ordered.sort((a, b) -> Double.compare(
+                        b.getLocation().toVector().dot(heading),
+                        a.getLocation().toVector().dot(heading)));
+            }
+            return Collections.unmodifiableList(ordered);
+        }
+        return List.of();
+    }
+
+    private boolean isGroupDwelling(List<RideableMinecart> group) {
+        for (RideableMinecart c : group) {
+            Long until = dwellUntil.get(c.getUniqueId());
+            if (until != null && until > tick) return true;
+        }
+        return false;
+    }
+
+    private boolean matchesStopAndDirection(List<RideableMinecart> group, Stop stop,
+                                            TravelDirection dir, boolean hasReturnPlatform) {
+        boolean atStop = false;
+        for (RideableMinecart c : group) {
+            if (stop.containsRail(c.getLocation())) {
+                atStop = true;
+                break;
+            }
+        }
+        if (!atStop) return false;
+        if (dir == null || !hasReturnPlatform) return true;
+        for (RideableMinecart c : group) {
+            if (dir == TravelDirection.REVERSE) {
+                if (stop.isOnReturnPlatform(c.getLocation())) return true;
+            } else {
+                if (stop.isOnForwardPlatform(c.getLocation())) return true;
+            }
+        }
+        return false;
     }
 
     /** 解除因停靠/阻擋被凍結（maxSpeed=0）的受管礦車，避免停用或關閉控速後永久卡死 */
@@ -196,6 +374,7 @@ public class TrainController {
         dwellUntil.keySet().retainAll(alive);
         mustLeave.keySet().retainAll(alive);
         departHeading.keySet().retainAll(alive);
+        paidPassengersByCart.keySet().retainAll(alive);
         groupStates.keySet().removeIf(k -> !groupStillAlive(k, alive));
 
         if (onRail.isEmpty()) return;
@@ -210,9 +389,7 @@ public class TrainController {
     }
 
     /**
-     * 依中心距離把相鄰礦車連結成一列（整條相連鏈視為同一列，不硬性切斷，
-     * 避免物理相連卻分裂成互鬥的兩組）。{@code train_max_cars} 作為建議上限，
-     * 超過仍會整列連動，不會拆列。
+     * 依中心距離把相鄰礦車連結成一列：凡滿足 {@code coupled(cur, other)} 的實體相連礦車維持整列合併。
      */
     private List<List<RideableMinecart>> groupCarts(List<RideableMinecart> carts) {
         double dist = plugin.getConfigManager().getTrainCoupleDistance();
@@ -266,13 +443,29 @@ public class TrainController {
     }
 
     private void processGroup(List<RideableMinecart> group, boolean autoStop, double cruise, double curve) {
-        // 逐車清除 mustLeave：離開該站的車廂即解除封鎖（不論 auto_stop 狀態）
+        // 整列所有車廂都完全離開該站金磚後才清除 mustLeave，避免尾端車廂經過月台時二次觸發停靠卡住
+        java.util.Set<String> activeMustLeaveStops = new java.util.HashSet<>();
         for (RideableMinecart c : group) {
             String ms = mustLeave.get(c.getUniqueId());
-            if (ms == null) continue;
+            if (ms != null) activeMustLeaveStops.add(ms);
+        }
+        for (String ms : activeMustLeaveStops) {
             Stop s = plugin.getStopManager().getStop(ms);
-            if (s == null || !s.containsRail(c.getLocation())) {
-                mustLeave.remove(c.getUniqueId());
+            boolean anyOnStop = false;
+            if (s != null) {
+                for (RideableMinecart c : group) {
+                    if (s.containsRail(c.getLocation())) {
+                        anyOnStop = true;
+                        break;
+                    }
+                }
+            }
+            if (!anyOnStop) {
+                for (RideableMinecart c : group) {
+                    if (ms.equals(mustLeave.get(c.getUniqueId()))) {
+                        mustLeave.remove(c.getUniqueId());
+                    }
+                }
             }
         }
 
@@ -290,8 +483,23 @@ public class TrainController {
             if (tick >= releaseAt) {
                 Vector heading = groupDepartHeading(group);
                 Stop stop = firstStopRail(group);
+                if (stop != null) {
+                    verifyContinuingPassengers(group, stop);
+                    if (!hasAnyOnlinePassenger(group)) {
+                        for (RideableMinecart c : group) {
+                            dwellUntil.remove(c.getUniqueId());
+                            departHeading.remove(c.getUniqueId());
+                            paidPassengersByCart.remove(c.getUniqueId());
+                            if (plugin.getCartSpawnManager() != null) {
+                                plugin.getCartSpawnManager().despawnWhenEmpty(c);
+                            }
+                        }
+                        return;
+                    }
+                }
                 for (RideableMinecart c : group) {
                     dwellUntil.remove(c.getUniqueId());
+                    paidPassengersByCart.remove(c.getUniqueId());
                     if (stop != null) mustLeave.put(c.getUniqueId(), stop.getId());
                 }
                 notifyPassengers(group, "train.departing", null);
@@ -323,6 +531,7 @@ public class TrainController {
                     for (RideableMinecart c : group) {
                         dwellUntil.put(c.getUniqueId(), until);
                         departHeading.put(c.getUniqueId(), heading.clone());
+                        paidPassengersByCart.remove(c.getUniqueId());
                     }
                     freeze(group);
                     notifyPassengers(group, "train.dwelling", String.valueOf(
@@ -336,6 +545,54 @@ public class TrainController {
         }
 
         cruise(group, cruise, curve);
+        if (firstStopRail(group) == null) {
+            clearConsistAttachHints(group);
+        }
+    }
+
+    private void verifyContinuingPassengers(List<RideableMinecart> group, Stop stop) {
+        var spawnManager = plugin.getCartSpawnManager();
+        if (spawnManager == null || stop == null) return;
+        var refLoc = stop.getPrimaryRailLocation();
+        for (RideableMinecart c : group) {
+            if (c != null && c.isValid() && !c.isDead()) {
+                refLoc = c.getLocation();
+                break;
+            }
+        }
+        Stop nextStop = spawnManager.resolveNextStopForBoarding(stop, refLoc);
+        for (RideableMinecart c : group) {
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            Set<UUID> paid = paidPassengersByCart.getOrDefault(c.getUniqueId(), Set.of());
+            for (Entity e : new ArrayList<>(c.getPassengers())) {
+                if (!(e instanceof Player p) || !p.isOnline()) continue;
+                if (paid.contains(p.getUniqueId())) continue;
+                if (spawnManager.verifyAndChargeContinuingRide(p, stop, nextStop)) {
+                    markPassengerPaid(c.getUniqueId(), p.getUniqueId());
+                } else {
+                    c.removePassenger(p);
+                }
+            }
+        }
+    }
+
+    private boolean hasAnyOnlinePassenger(List<RideableMinecart> group) {
+        for (RideableMinecart c : group) {
+            if (c == null || !c.isValid() || c.isDead()) continue;
+            for (Entity e : c.getPassengers()) {
+                if (e instanceof Player p && p.isOnline()) return true;
+            }
+        }
+        return false;
+    }
+
+    private void clearConsistAttachHints(List<RideableMinecart> group) {
+        if (plugin.getCartSpawnManager() == null || group == null) return;
+        for (RideableMinecart c : group) {
+            if (c != null) {
+                plugin.getCartSpawnManager().consumeAttachHint(c.getUniqueId());
+            }
+        }
     }
 
     private void notifyPassengers(List<RideableMinecart> group, String key, String secValue) {
@@ -364,6 +621,7 @@ public class TrainController {
         double speed = computeEffectiveTarget(group, state, slow, cruise, curve, heading);
         state.setSpeedLimit(speed);
         state.setMotionSpeed(speed);
+        clearConsistAttachHints(group);
 
         for (RideableMinecart c : group) {
             Vector dir = RailUtil.pickForwardDirection(c.getLocation(), heading);

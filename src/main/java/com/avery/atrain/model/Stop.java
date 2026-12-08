@@ -16,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /** 虛擬路線站點：金磚上鋪軌道即月台；站點資訊改為站在金磚上查看 */
 public class Stop {
@@ -46,6 +47,22 @@ public class Stop {
     private List<String> lineIds = new ArrayList<>();
     /** 各路線由此站發車到下一站的行駛秒數（lineId -> 秒） */
     private final Map<String, Integer> lineTravelSeconds = new HashMap<>();
+    /** 車站擁有者 UUID（null 代表公有/系統車站） */
+    private UUID ownerUuid;
+    /** 車站擁有者名稱 */
+    private String ownerName = "";
+    /** 是否開放所有玩家存取 */
+    private boolean publicAccess = true;
+    /** 私人車站白名單玩家 UUID */
+    private final Set<UUID> allowedPlayers = new LinkedHashSet<>();
+    public static final double MAX_FARE = 1_000_000_000.0;
+
+    /** 票價計費模式 */
+    private FareMode fareMode = FareMode.FREE;
+    /** 固定票價金額 */
+    private double flatFare = 0.0;
+    /** 按距離計費每格單價 */
+    private double farePerBlock = 0.0;
 
     public Stop() {}
 
@@ -278,6 +295,50 @@ public class Stop {
     public void setTravelSecondsToNext(String lineId, int seconds) {
         if (lineId == null) return;
         lineTravelSeconds.put(lineId, Math.max(5, Math.min(seconds, 600)));
+    }
+
+    public UUID getOwnerUuid() { return ownerUuid; }
+    public void setOwnerUuid(UUID ownerUuid) { this.ownerUuid = ownerUuid; }
+    public String getOwnerName() { return ownerName != null ? ownerName : ""; }
+    public void setOwnerName(String ownerName) { this.ownerName = ownerName != null ? ownerName : ""; }
+    public boolean isPublicAccess() { return publicAccess; }
+    public void setPublicAccess(boolean publicAccess) { this.publicAccess = publicAccess; }
+    public Set<UUID> getAllowedPlayers() { return allowedPlayers; }
+
+    public void addAllowedPlayer(UUID uuid) {
+        if (uuid != null) allowedPlayers.add(uuid);
+    }
+
+    public void removeAllowedPlayer(UUID uuid) {
+        if (uuid != null) allowedPlayers.remove(uuid);
+    }
+
+    public boolean isAllowed(UUID uuid) {
+        return uuid != null && allowedPlayers.contains(uuid);
+    }
+
+    public FareMode getFareMode() { return fareMode; }
+    public void setFareMode(FareMode fareMode) { this.fareMode = fareMode != null ? fareMode : FareMode.FREE; }
+    public double getFlatFare() { return flatFare; }
+    public void setFlatFare(double flatFare) { this.flatFare = sanitizeFare(flatFare); }
+    public double getFarePerBlock() { return farePerBlock; }
+    public void setFarePerBlock(double farePerBlock) { this.farePerBlock = sanitizeFare(farePerBlock); }
+
+    private static double sanitizeFare(double value) {
+        if (!Double.isFinite(value) || value <= 0.0) {
+            return 0.0;
+        }
+        return Math.min(value, MAX_FARE);
+    }
+
+    public boolean isOwnedBy(UUID uuid) {
+        return uuid != null && uuid.equals(ownerUuid);
+    }
+
+    public boolean canAccess(UUID uuid, boolean isAdmin) {
+        if (isAdmin || publicAccess) return true;
+        if (uuid == null) return false;
+        return isOwnedBy(uuid) || isAllowed(uuid);
     }
 
     public static String key(int x, int y, int z) {
