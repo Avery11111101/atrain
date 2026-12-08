@@ -44,7 +44,7 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 ## 安裝
 ./gradlew build
 1. **Paper 26.3+**、**Java 25+**
-2. 放入 `plugins/atrain-3.0.0.jar`（若需啟用票價扣款與站主分潤，請另行安裝 **Vault** 與經濟插件）
+2. 放入 `plugins/atrain-3.1.0.jar`（若需啟用票價扣款與站主分潤，請另行安裝 **Vault** 與經濟插件）
 3. 重啟伺服器
 
 
@@ -116,6 +116,9 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 | `economy.pay-station-owner` | 私人車站票價收益自動存入站主帳戶 | `true` |
 
 ## 更新日誌
+
+### v3.1.0
+- **車站看板 SVG／2×3 地圖繪與 ImageFrame 整合（PR #4）**：支援生成採用 `DotGothic16` 像素風字體的 1200×560 SVG 與 384×256 PNG 車站看板、新增 Web 端點 `/sign/<stopId>.svg` 與 `/sign/<stopId>.png`，以及 `/train sign image <stopId> [forward|return]` 指令。
 
 ### v3.0.0
 - **線上 SVG 路線圖（內建 Web 伺服器）**：新增免外部地圖插件的輕量網頁路網伺服器（支援縮放、拖曳與站點詳情）、`/map.svg` 向量圖輸出、安全標頭防護與 `/train web [reload]` 指令。
