@@ -63,6 +63,8 @@ public final class CinematicTransitTask {
     private Phase phase = Phase.DWELLING;
     private List<Location> path = List.of();
     private double totalLength;
+    private double arrivalCenterDist;
+    private double arrivalTargetHeadDist;
     private List<Location> prevPath = List.of();
     private double prevTotalLength;
     private int moveTicks;
@@ -206,6 +208,7 @@ public final class CinematicTransitTask {
         if (passenger != null) {
             paidPassengersAtCurrentStop.add(passenger.getUniqueId());
         }
+        recenterDwellingCars();
 
         long now = plugin.getServer().getCurrentTick();
         long remaining = scheduledDepartureTick - now;
@@ -299,6 +302,10 @@ public final class CinematicTransitTask {
             prevPath = path;
             prevTotalLength = totalLength;
         }
+        double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
+        int maxCars = Math.max(1, plugin.getConfigManager().getTrainConsistMaxCars());
+        double extraBuffer = Math.max(8.0, maxCars * carSpacing);
+
         path = RailPathSampler.betweenStops(currentStop, target, plugin.getRouteManager(), direction);
         if (path == null || path.size() < 2) {
             Location fromLoc = currentStop.getRailLocation(direction);
@@ -315,14 +322,27 @@ public final class CinematicTransitTask {
                 return;
             }
             path = List.of(fromLoc, toLoc);
+            totalLength = RailPathSampler.totalLength(path);
+            arrivalCenterDist = totalLength;
         } else {
-            path = RailPathSampler.extendToPlatformEnd(path, target);
+            RailPathSampler.PlatformStopTarget stopTarget = RailPathSampler.buildArrivalPlatformPath(
+                    path, target, direction, extraBuffer);
+            path = stopTarget.path();
             RideableMinecart headCart = getHeadCart();
+            double trimOffset = 0.0;
             if (headCart != null && headCart.isValid() && !headCart.isDead()) {
+                double beforeLen = RailPathSampler.totalLength(path);
                 path = RailPathSampler.alignPathStart(path, headCart.getLocation(), currentStop);
+                trimOffset = Math.max(0.0, beforeLen - RailPathSampler.totalLength(path));
             }
+            totalLength = RailPathSampler.totalLength(path);
+            double recomputedCenter = RailPathSampler.findPlatformCenterDistance(path, target, direction);
+            arrivalCenterDist = !Double.isNaN(recomputedCenter)
+                    ? recomputedCenter
+                    : Math.max(0.0, stopTarget.centerDistance() - trimOffset);
         }
-        totalLength = RailPathSampler.totalLength(path);
+        arrivalTargetHeadDist = computeCenteredHeadDistance(
+                arrivalCenterDist, getValidCarCount(), carSpacing, totalLength);
 
         verifyContinuingPassengers(target);
         if (!hasAnyPassenger()) {
@@ -371,7 +391,7 @@ public final class CinematicTransitTask {
 
         moveElapsed++;
         double progress = Math.min(1.0, moveElapsed / (double) moveTicks);
-        double headDist = totalLength * RailPathSampler.smoothTransit(progress);
+        double headDist = arrivalTargetHeadDist * RailPathSampler.smoothTransit(progress);
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
         for (int i = 0; i < cars.size(); i++) {
             CarEntry entry = cars.get(i);
@@ -503,17 +523,28 @@ public final class CinematicTransitTask {
             cancel();
             return;
         }
-        Location end = target.getRailLocation(direction);
-        Location pathEnd = RailPathSampler.sampleAtDistance(path, totalLength);
+        Location fallbackEnd = null;
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
-        for (int i = 0; i < cars.size(); i++) {
-            CarEntry entry = cars.get(i);
+        List<CarEntry> validEntries = new ArrayList<>();
+        for (CarEntry entry : cars) {
             RideableMinecart c = entry.cart;
-            if (c == null || !c.isValid() || c.isDead()) continue;
-            Location stopLoc = (i == 0)
-                    ? (pathEnd != null ? pathEnd : end)
-                    : sampleCarLocation(totalLength - i * carSpacing);
-            if (stopLoc == null) stopLoc = end;
+            if (c != null && c.isValid() && !c.isDead()) {
+                validEntries.add(entry);
+            }
+        }
+        double headStopDist = computeCenteredHeadDistance(
+                arrivalCenterDist, validEntries.size(), carSpacing, totalLength);
+        for (int i = 0; i < validEntries.size(); i++) {
+            CarEntry entry = validEntries.get(i);
+            RideableMinecart c = entry.cart;
+            Location stopLoc = sampleCarLocation(headStopDist - i * carSpacing);
+            if (stopLoc == null) {
+                if (fallbackEnd == null) {
+                    fallbackEnd = target.getPlatformCenterRailLocation(direction);
+                    if (fallbackEnd == null) fallbackEnd = target.getRailLocation(direction);
+                }
+                stopLoc = fallbackEnd;
+            }
             if (stopLoc != null) {
                 Location cur = c.getLocation();
                 Location tpLoc = stopLoc.clone();
@@ -679,6 +710,100 @@ public final class CinematicTransitTask {
         for (Player p : getOnlinePassengers()) {
             TextUtil.send(p, plugin.getLanguageManager().get(p, key, ph));
         }
+    }
+
+    private int getValidCarCount() {
+        int count = 0;
+        for (CarEntry entry : cars) {
+            RideableMinecart c = entry.cart;
+            if (c != null && c.isValid() && !c.isDead()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 停靠期間將整列（或單輛）礦車重新對齊，確保整列車隊的正中間位於目前站點金磚的正中間。
+     */
+    private void recenterDwellingCars() {
+        if (currentStop == null) return;
+        List<CarEntry> validEntries = new ArrayList<>();
+        for (CarEntry entry : cars) {
+            RideableMinecart c = entry.cart;
+            if (c != null && c.isValid() && !c.isDead()) {
+                validEntries.add(entry);
+            }
+        }
+        if (validEntries.isEmpty()) return;
+
+        double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
+        if (path != null && path.size() >= 2 && arrivalCenterDist > 0.0) {
+            double headDist = computeCenteredHeadDistance(
+                    arrivalCenterDist, validEntries.size(), carSpacing, totalLength);
+            applyDwellPositions(validEntries, path, headDist, carSpacing, true);
+            return;
+        }
+
+        Stop nextStop = targetStopId != null ? plugin.getStopManager().getStop(targetStopId) : null;
+        if (nextStop != null) {
+            List<Location> departPath = RailPathSampler.betweenStops(
+                    currentStop, nextStop, plugin.getRouteManager(), direction);
+            if (departPath != null && departPath.size() >= 2) {
+                double centerDist = RailPathSampler.findPlatformCenterDistance(departPath, currentStop, direction);
+                if (Double.isNaN(centerDist)) centerDist = 0.0;
+                double departLen = RailPathSampler.totalLength(departPath);
+                double headDist = computeCenteredHeadDistance(
+                        centerDist, validEntries.size(), carSpacing, departLen);
+                applyDwellPositions(validEntries, departPath, headDist, carSpacing, false);
+                return;
+            }
+        }
+
+        if (validEntries.size() == 1) {
+            Location centerLoc = currentStop.getPlatformCenterRailLocation(direction);
+            if (centerLoc != null) {
+                CarEntry entry = validEntries.get(0);
+                RideableMinecart c = entry.cart;
+                Location tpLoc = centerLoc.clone();
+                tpLoc.setYaw(c.getLocation().getYaw());
+                tpLoc.setPitch(c.getLocation().getPitch());
+                teleportRetainingPassengers(c, tpLoc);
+                entry.dwellPos = tpLoc;
+            }
+        }
+    }
+
+    private void applyDwellPositions(List<CarEntry> validEntries, List<Location> refPath,
+                                     double headDist, double carSpacing, boolean usePrevPath) {
+        for (int i = 0; i < validEntries.size(); i++) {
+            CarEntry entry = validEntries.get(i);
+            RideableMinecart c = entry.cart;
+            double carDist = headDist - i * carSpacing;
+            Location targetLoc = usePrevPath
+                    ? sampleCarLocation(carDist)
+                    : RailPathSampler.sampleAtDistance(refPath, carDist);
+            if (targetLoc == null) continue;
+            Location tpLoc = targetLoc.clone();
+            tpLoc.setYaw(c.getLocation().getYaw());
+            tpLoc.setPitch(c.getLocation().getPitch());
+            teleportRetainingPassengers(c, tpLoc);
+            entry.dwellPos = tpLoc;
+        }
+    }
+
+    /**
+     * 計算整列居中停靠於金磚中心時，車頭（index 0）應停靠的路徑弧長距離。
+     */
+    static double computeCenteredHeadDistance(double centerDistance, int carCount,
+                                              double carSpacing, double maxLength) {
+        int count = Math.max(1, carCount);
+        double halfSpan = ((count - 1) / 2.0) * Math.max(0.0, carSpacing);
+        double raw = centerDistance + halfSpan;
+        if (maxLength > 0.0) {
+            return Math.min(maxLength, Math.max(0.0, raw));
+        }
+        return Math.max(0.0, raw);
     }
 
     /**

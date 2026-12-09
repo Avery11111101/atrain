@@ -3,6 +3,7 @@ package com.avery.atrain.util;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.RoutePoint;
 import com.avery.atrain.model.Stop;
+import com.avery.atrain.model.TravelDirection;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -58,10 +59,38 @@ public final class RailPathSampler {
         return densifyAndSnap(raw);
     }
 
+    /** 進站延伸後之路徑與目標月台金磚正中間弧長 */
+    public record PlatformStopTarget(List<Location> path, double centerDistance, double totalLength) {}
+
     /**
      * 沿進站方向將路徑終點延伸至目標站點金塊的最前端，讓多節車廂編組停靠時能盡可能全部落在月台金塊內。
      */
     public static List<Location> extendToPlatformEnd(List<Location> path, Stop targetStop) {
+        return extendAlongPlatform(path, targetStop, null, 0.0, true);
+    }
+
+    /**
+     * 建立進站停靠路徑：沿進站方向走完整個目標月台金磚區段並額外延伸前方緩衝軌道，
+     * 同時計算出該月台金磚區段正中間在路徑上的弧長距離，供單輛或多輛列車居中停靠使用。
+     */
+    public static PlatformStopTarget buildArrivalPlatformPath(
+            List<Location> path, Stop targetStop, TravelDirection direction, double extraBufferBlocks) {
+        if (path == null || path.size() < 2) {
+            return new PlatformStopTarget(path, 0.0, totalLength(path));
+        }
+        List<Location> extended = extendAlongPlatform(
+                path, targetStop, direction, Math.max(0.0, extraBufferBlocks), false);
+        double total = totalLength(extended);
+        double centerDist = findPlatformCenterDistance(extended, targetStop, direction);
+        if (Double.isNaN(centerDist)) {
+            centerDist = total;
+        }
+        return new PlatformStopTarget(extended, centerDist, total);
+    }
+
+    private static List<Location> extendAlongPlatform(
+            List<Location> path, Stop targetStop, TravelDirection direction,
+            double extraBufferBlocks, boolean trimToPlatformEnd) {
         if (path == null || path.size() < 2 || targetStop == null) {
             return path;
         }
@@ -110,8 +139,9 @@ public final class RailPathSampler {
             }
         }
 
-        boolean enteredPlatform = targetStop.containsRail(end);
+        boolean enteredPlatform = matchesPlatform(targetStop, end, direction);
         int lastPlatformSize = enteredPlatform ? extended.size() : -1;
+        double bufferWalked = 0.0;
 
         for (int step = 0; step < 64; step++) {
             Block nextRail = findNextPlatformRail(currentRail, dir, targetStop, visited);
@@ -120,15 +150,23 @@ public final class RailPathSampler {
             String nextKey = RailUtil.blockKey(nextRail);
             if (nextKey == null || !visited.add(nextKey)) break;
 
+            Location curLoc = RailUtil.cartPositionOnRail(currentRail);
             Location nextLoc = RailUtil.cartPositionOnRail(nextRail);
-            boolean onPlatform = targetStop.containsRail(nextLoc);
+            boolean onPlatform = matchesPlatform(targetStop, nextLoc, direction);
             if (!onPlatform) {
-                if (enteredPlatform || step >= 6) break;
+                if (enteredPlatform) {
+                    if (trimToPlatformEnd || bufferWalked >= extraBufferBlocks) {
+                        break;
+                    }
+                    bufferWalked += curLoc.distance(nextLoc);
+                } else if (step >= 6) {
+                    break;
+                }
             } else {
                 enteredPlatform = true;
+                bufferWalked = 0.0;
             }
 
-            Location curLoc = RailUtil.cartPositionOnRail(currentRail);
             Vector stepDir = nextLoc.toVector().subtract(curLoc.toVector());
             stepDir.setY(0);
             if (stepDir.lengthSquared() > 1e-4) {
@@ -141,24 +179,86 @@ public final class RailPathSampler {
             currentRail = nextRail;
         }
 
-        if (lastPlatformSize < 0) {
-            return path;
-        }
-        if (lastPlatformSize < extended.size()) {
-            extended = new ArrayList<>(extended.subList(0, lastPlatformSize));
-        }
-        // 讓頭車停在最後一格金磚的前緣（+0.35 格內），為多節編組尾車預留最大進站空間
-        Location tailEnd = extended.get(extended.size() - 1);
-        if (tailEnd != null && dir != null && dir.lengthSquared() > 1e-4) {
-            Location frontEdge = tailEnd.clone().add(dir.clone().multiply(0.35));
-            if (targetStop.containsRail(frontEdge)) {
-                extended.add(frontEdge);
+        if (trimToPlatformEnd) {
+            if (lastPlatformSize < 0) {
+                return path;
+            }
+            if (lastPlatformSize < extended.size()) {
+                extended = new ArrayList<>(extended.subList(0, lastPlatformSize));
+            }
+            // 讓頭車停在最後一格金磚的前緣（+0.35 格內），為多節編組尾車預留最大進站空間
+            Location tailEnd = extended.get(extended.size() - 1);
+            if (tailEnd != null && dir != null && dir.lengthSquared() > 1e-4) {
+                Location frontEdge = tailEnd.clone().add(dir.clone().multiply(0.35));
+                if (matchesPlatform(targetStop, frontEdge, direction)) {
+                    extended.add(frontEdge);
+                }
             }
         }
         if (extended.size() == path.size()) {
             return path;
         }
         return densifyAndSnap(extended);
+    }
+
+    private static boolean matchesPlatform(Stop stop, Location loc, TravelDirection direction) {
+        if (stop == null || loc == null) return false;
+        return direction != null ? stop.containsPlatformRail(loc, direction) : stop.containsRail(loc);
+    }
+
+    /**
+     * 在路徑上找出目標站點該方向月台金磚區段的正中間弧長距離。
+     * 以首顆與尾顆進站金磚方塊中心投影至路徑上的弧長平均計算，確保單顆或奇/偶數顆金磚皆精準居中。
+     */
+    public static double findPlatformCenterDistance(List<Location> path, Stop targetStop, TravelDirection direction) {
+        if (path == null || path.size() < 2 || targetStop == null) {
+            return Double.NaN;
+        }
+        double acc = 0.0;
+        double firstDist = Double.NaN;
+        double lastDist = Double.NaN;
+        Set<Long> seenGoldBlocks = new HashSet<>();
+
+        for (int i = 0; i < path.size() - 1; i++) {
+            Location a = path.get(i);
+            Location b = path.get(i + 1);
+            if (a == null || b == null || !Objects.equals(a.getWorld(), b.getWorld())) continue;
+            double segLen = a.distance(b);
+            if (segLen < 1e-6) continue;
+
+            if (matchesPlatform(targetStop, a, direction)) {
+                long packed = BlockCoords.pack(a.getBlockX(), a.getBlockY(), a.getBlockZ());
+                if (seenGoldBlocks.add(packed)) {
+                    double proj = acc + projectOnSegment(a, b, a.getBlockX() + 0.5, a.getBlockZ() + 0.5, segLen);
+                    if (Double.isNaN(firstDist)) firstDist = proj;
+                    lastDist = proj;
+                }
+            }
+            if (i == path.size() - 2 && matchesPlatform(targetStop, b, direction)) {
+                long packed = BlockCoords.pack(b.getBlockX(), b.getBlockY(), b.getBlockZ());
+                if (seenGoldBlocks.add(packed)) {
+                    double proj = acc + projectOnSegment(a, b, b.getBlockX() + 0.5, b.getBlockZ() + 0.5, segLen);
+                    if (Double.isNaN(firstDist)) firstDist = proj;
+                    lastDist = proj;
+                }
+            }
+            acc += segLen;
+        }
+
+        if (Double.isNaN(firstDist) || Double.isNaN(lastDist)) {
+            return Double.NaN;
+        }
+        return (firstDist + lastDist) * 0.5;
+    }
+
+    private static double projectOnSegment(Location a, Location b, double targetX, double targetZ, double segLen) {
+        double dx = b.getX() - a.getX();
+        double dz = b.getZ() - a.getZ();
+        double horizSq = dx * dx + dz * dz;
+        if (horizSq < 1e-8) return 0.0;
+        double t = ((targetX - a.getX()) * dx + (targetZ - a.getZ()) * dz) / horizSq;
+        t = Math.max(0.0, Math.min(1.0, t));
+        return t * segLen;
     }
 
     /**
@@ -218,13 +318,10 @@ public final class RailPathSampler {
     }
 
     /**
-     * 若頭車實際停靠位置因延伸停靠而位於目前站點金塊的更前方，則從實際頭車位置銜接路徑，避免發車第一 tick 往回瞬移。
+     * 若頭車實際停靠位置因居中或延伸停靠而位於目前站點金塊的更前方，則從實際頭車位置銜接路徑，避免發車第一 tick 往回瞬移。
      */
     public static List<Location> alignPathStart(List<Location> path, Location actualHeadLoc, Stop currentStop) {
         if (path == null || path.size() < 2 || actualHeadLoc == null || actualHeadLoc.getWorld() == null) {
-            return path;
-        }
-        if (currentStop != null && !currentStop.containsRail(actualHeadLoc)) {
             return path;
         }
         Location p0 = path.get(0);
@@ -246,8 +343,21 @@ public final class RailPathSampler {
                 nearestIdx = i;
             }
         }
-        if (nearestIdx == 0 || bestDistSq > 4.0) {
+        if (bestDistSq > 9.0) {
             return path;
+        }
+        if (nearestIdx == 0) {
+            Location p1 = path.get(1);
+            if (p1 == null || !Objects.equals(p1.getWorld(), actualHeadLoc.getWorld())) {
+                return path;
+            }
+            Vector seg = p1.toVector().subtract(p0.toVector());
+            Vector rel = actualHeadLoc.toVector().subtract(p0.toVector());
+            seg.setY(0);
+            rel.setY(0);
+            if (seg.dot(rel) <= 0.0) {
+                return path;
+            }
         }
 
         List<Location> trimmed = new ArrayList<>();

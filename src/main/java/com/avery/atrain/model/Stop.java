@@ -240,15 +240,64 @@ public class Stop {
     public Location getRailLocation(TravelDirection direction) {
         World w = Bukkit.getWorld(world);
         if (w == null) return null;
-        List<String> keys = direction == TravelDirection.REVERSE && !returnGoldBlockKeys.isEmpty()
-                ? getReturnGoldBlocks()
-                : forwardGoldKeys();
+        List<String> keys = getPlatformGoldBlocks(direction);
         if (keys.isEmpty()) return null;
         for (String k : keys) {
             Location rail = railLocationForGoldKey(w, k);
             if (rail != null) return rail;
         }
         return null;
+    }
+
+    /** 取得指定方向月台所使用的金磚座標鍵清單 */
+    public List<String> getPlatformGoldBlocks(TravelDirection direction) {
+        return direction == TravelDirection.REVERSE && !returnGoldBlockKeys.isEmpty()
+                ? getReturnGoldBlocks()
+                : forwardGoldKeys();
+    }
+
+    /** 計算指定方向月台金磚群的幾何中心所對應之軌道座標（單顆金磚即為該金磚正中間） */
+    public Location getPlatformCenterRailLocation(TravelDirection direction) {
+        if (Bukkit.getServer() == null) return getRailLocation(direction);
+        World w = Bukkit.getWorld(world);
+        if (w == null) return null;
+        List<String> keys = getPlatformGoldBlocks(direction);
+        if (keys.isEmpty()) return null;
+        if (keys.size() == 1) {
+            return railLocationForGoldKey(w, keys.get(0));
+        }
+        double sumX = 0, sumY = 0, sumZ = 0;
+        int count = 0;
+        for (String k : keys) {
+            int[] p = parseKey(k);
+            if (p == null) continue;
+            sumX += p[0] + 0.5;
+            sumY += p[1] + 1.0;
+            sumZ += p[2] + 0.5;
+            count++;
+        }
+        if (count == 0) return getRailLocation(direction);
+        Location avg = new Location(w, sumX / count, sumY / count, sumZ / count);
+        if (w.isChunkLoaded(avg.getBlockX() >> 4, avg.getBlockZ() >> 4)) {
+            Block nearest = RailUtil.findNearestRailBlock(avg, 3);
+            if (nearest != null) {
+                Location railPos = RailUtil.cartPositionOnRail(nearest);
+                if (railPos != null) return railPos;
+            }
+        }
+        Location fallback = getRailLocation(direction);
+        return fallback != null ? fallback : avg;
+    }
+
+    /** 判斷座標是否位於指定方向月台金磚所屬的軌道上（若無獨立回程月台則相容全站金磚） */
+    public boolean containsPlatformRail(Location loc, TravelDirection direction) {
+        if (loc == null || loc.getWorld() == null || !loc.getWorld().getName().equals(world)) {
+            return false;
+        }
+        if (direction == null || returnGoldBlockKeys.isEmpty()) {
+            return containsRail(loc);
+        }
+        return isOnPlatformGoldPacked(loc, direction == TravelDirection.FORWARD);
     }
 
     private List<String> forwardGoldKeys() {

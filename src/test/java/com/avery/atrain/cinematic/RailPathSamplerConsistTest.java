@@ -1,6 +1,7 @@
 package com.avery.atrain.cinematic;
 
 import com.avery.atrain.model.Stop;
+import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.util.RailPathSampler;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -259,5 +260,160 @@ public class RailPathSamplerConsistTest {
         Location trailingCar = RailPathSampler.sampleAtDistance(extended, total - 1.4);
         assertNotNull(trailingCar);
         assertTrue(stop.containsRail(trailingCar), "第二節車廂應接續停在月台金磚內");
+    }
+
+    @Test
+    @DisplayName("測試單顆金磚月台：單輛與多輛列車停靠時整列正中間皆對齊金磚正中間")
+    void testCenteredStopOnSingleGoldBlock() {
+        TestRailWorld w = new TestRailWorld("single_gold_platform");
+        for (int x = 0; x <= 20; x++) {
+            w.putRail(x, 64, 0, Material.POWERED_RAIL, Rail.Shape.EAST_WEST);
+        }
+        Stop stop = new Stop("s1", "Single Gold", "single_gold_platform");
+        stop.addGoldBlock(10, 63, 0);
+
+        List<Location> approach = List.of(
+                new Location(w.world, 0.5, 64.0, 0.5),
+                new Location(w.world, 10.5, 64.0, 0.5)
+        );
+        RailPathSampler.PlatformStopTarget target = RailPathSampler.buildArrivalPlatformPath(
+                approach, stop, TravelDirection.FORWARD, 8.0);
+
+        Location centerLoc = RailPathSampler.sampleAtDistance(target.path(), target.centerDistance());
+        assertNotNull(centerLoc);
+        assertEquals(10.5, centerLoc.getX(), 0.05, "單顆金磚中心應位於 10.5");
+
+        double spacing = 1.4;
+        for (int carCount = 1; carCount <= 4; carCount++) {
+            double headDist = CinematicTransitTask.computeCenteredHeadDistance(
+                    target.centerDistance(), carCount, spacing, target.totalLength());
+            Location head = RailPathSampler.sampleAtDistance(target.path(), headDist);
+            Location tail = RailPathSampler.sampleAtDistance(target.path(), headDist - (carCount - 1) * spacing);
+            assertNotNull(head);
+            assertNotNull(tail);
+            double midX = (head.getX() + tail.getX()) * 0.5;
+            assertEquals(10.5, midX, 0.05,
+                    carCount + " 輛編組的正中間應精準停在金磚中心 10.5");
+        }
+    }
+
+    @Test
+    @DisplayName("測試多顆金磚月台與獨立回程金磚：各自正中間停靠在對應方向金磚區段中心")
+    void testCenteredStopOnMultiGoldAndSeparateReturnPlatform() {
+        TestRailWorld w = new TestRailWorld("multi_gold_platform");
+        for (int x = 0; x <= 25; x++) {
+            w.putRail(x, 64, 0, Material.POWERED_RAIL, Rail.Shape.EAST_WEST);
+            w.putRail(x, 64, 4, Material.POWERED_RAIL, Rail.Shape.EAST_WEST);
+        }
+        Stop stop = new Stop("s2", "Multi Gold", "multi_gold_platform");
+        // 去程月台：5 顆金磚 x=10..14（中心 12.5）
+        for (int x = 10; x <= 14; x++) {
+            stop.addGoldBlock(x, 63, 0);
+        }
+        // 回程獨立月台：4 顆金磚 x=8..11（中心 10.0）
+        for (int x = 8; x <= 11; x++) {
+            stop.addGoldBlock(x, 63, 4);
+            stop.addReturnGoldKey(x + ",63,4");
+        }
+
+        List<Location> forwardApproach = List.of(
+                new Location(w.world, 0.5, 64.0, 0.5),
+                new Location(w.world, 10.5, 64.0, 0.5)
+        );
+        RailPathSampler.PlatformStopTarget fwdTarget = RailPathSampler.buildArrivalPlatformPath(
+                forwardApproach, stop, TravelDirection.FORWARD, 8.0);
+        Location fwdCenter = RailPathSampler.sampleAtDistance(fwdTarget.path(), fwdTarget.centerDistance());
+        assertNotNull(fwdCenter);
+        assertEquals(12.5, fwdCenter.getX(), 0.05, "去程 5 顆金磚中心應在 12.5");
+
+        double spacing = 1.4;
+        double fwdHead3 = CinematicTransitTask.computeCenteredHeadDistance(
+                fwdTarget.centerDistance(), 3, spacing, fwdTarget.totalLength());
+        Location fwdMid3 = RailPathSampler.sampleAtDistance(fwdTarget.path(), fwdHead3 - spacing);
+        assertNotNull(fwdMid3);
+        assertEquals(12.5, fwdMid3.getX(), 0.05, "3 輛編組第 2 輛車應在去程金磚中心 12.5");
+
+        // 回程由 +X 往 -X 進站
+        List<Location> returnApproach = List.of(
+                new Location(w.world, 20.5, 64.0, 4.5),
+                new Location(w.world, 11.5, 64.0, 4.5)
+        );
+        RailPathSampler.PlatformStopTarget retTarget = RailPathSampler.buildArrivalPlatformPath(
+                returnApproach, stop, TravelDirection.REVERSE, 8.0);
+        Location retCenter = RailPathSampler.sampleAtDistance(retTarget.path(), retTarget.centerDistance());
+        assertNotNull(retCenter);
+        assertEquals(10.0, retCenter.getX(), 0.05, "回程 4 顆金磚中心應在 10.0");
+        assertEquals(4.5, retCenter.getZ(), 0.05);
+    }
+
+    private static final class TestRailWorld {
+        final Map<String, Material> types = new HashMap<>();
+        final Map<String, Rail.Shape> shapes = new HashMap<>();
+        final World world;
+
+        TestRailWorld(String name) {
+            World[] ref = new World[1];
+            ref[0] = (World) Proxy.newProxyInstance(
+                    World.class.getClassLoader(),
+                    new Class<?>[]{World.class},
+                    (proxy, method, args) -> switch (method.getName()) {
+                        case "getName" -> name;
+                        case "isChunkLoaded" -> true;
+                        case "getBlockAt" -> {
+                            if (args.length == 3) {
+                                yield blockAt(((Number) args[0]).intValue(), ((Number) args[1]).intValue(), ((Number) args[2]).intValue(), ref[0]);
+                            }
+                            Location loc = (Location) args[0];
+                            yield blockAt(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ(), ref[0]);
+                        }
+                        case "equals" -> proxy == args[0];
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        default -> throw new UnsupportedOperationException("Unstubbed World method: " + method.getName());
+                    });
+            this.world = ref[0];
+        }
+
+        void putRail(int x, int y, int z, Material mat, Rail.Shape shape) {
+            String k = x + "," + y + "," + z;
+            types.put(k, mat);
+            shapes.put(k, shape);
+        }
+
+        private Block blockAt(int x, int y, int z, World w) {
+            String k = x + "," + y + "," + z;
+            Material mat = types.getOrDefault(k, Material.AIR);
+            Rail.Shape shape = shapes.get(k);
+            BlockData data = shape == null ? null : (BlockData) Proxy.newProxyInstance(
+                    Rail.class.getClassLoader(),
+                    new Class<?>[]{Rail.class},
+                    (proxy, method, args) -> switch (method.getName()) {
+                        case "getShape" -> shape;
+                        case "getMaterial" -> mat;
+                        default -> throw new UnsupportedOperationException("Unstubbed Rail method: " + method.getName());
+                    });
+            return (Block) Proxy.newProxyInstance(
+                    Block.class.getClassLoader(),
+                    new Class<?>[]{Block.class},
+                    (proxy, method, args) -> switch (method.getName()) {
+                        case "getX" -> x;
+                        case "getY" -> y;
+                        case "getZ" -> z;
+                        case "getWorld" -> w;
+                        case "getType" -> mat;
+                        case "getBlockData" -> data;
+                        case "getRelative" -> {
+                            if (args.length == 1 && args[0] instanceof BlockFace face) {
+                                yield blockAt(x + face.getModX(), y + face.getModY(), z + face.getModZ(), w);
+                            }
+                            yield blockAt(x + ((Number) args[0]).intValue(), y + ((Number) args[1]).intValue(), z + ((Number) args[2]).intValue(), w);
+                        }
+                        case "equals" -> {
+                            if (!(args[0] instanceof Block other)) yield false;
+                            yield other.getX() == x && other.getY() == y && other.getZ() == z;
+                        }
+                        case "hashCode" -> k.hashCode();
+                        default -> throw new UnsupportedOperationException("Unstubbed Block method: " + method.getName());
+                    });
+        }
     }
 }
