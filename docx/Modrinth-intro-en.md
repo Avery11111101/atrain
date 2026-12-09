@@ -2,93 +2,113 @@
 
 ## Summary (paste into Modrinth Summary, plain text single line)
 
-atrain is a Minecraft Paper 1.21 station plugin with BlueMap integration, A* instant route pathfinding, anti-overlap, auto coupling minecarts and auto stop for railway RPG servers
+atrain is a Minecraft Paper 26.3+ train and station plugin featuring zero-command gold block stations, a built-in interactive SVG web map & web editor, 2x3 station signboards, player-owned stations with Vault fares, multi-player train coupling and smooth guided transit
 
 ---
 
 ## Full description (paste into Modrinth Description)
 
-Build a rail experience on your Minecraft server with station names, travel direction, and arrival and departure feel. No commands to memorize. Sneak and right-click a gold block to create and edit stations. Minecarts automatically couple into trains, cruise at full speed on straights, slow on curves, and depart together after a full consist stops at the platform.
+Build a complete railway experience on your Minecraft server with station names, travel directions, fares, station signboards, and smooth arrival and departure feel. No complex commands to memorize — sneak and right-click a gold block to create and edit stations. Minecarts couple into multi-player consists, center precisely at platforms, and are backed by a built-in interactive SVG web map and web editor with zero external map plugin required.
 
-atrain is a Minecraft Paper train plugin and minecart station plugin for servers that need zero command station setup, auto coupling minecart trains, and optional station auto stop. Build gold block stations on rails with sneak right click, ideal for railway RPG, city survival, metro, and scenic line servers.
+atrain is a Minecraft Paper train and minecart station plugin designed for railway RPG, city survival, metro simulation, and scenic line servers.
+
+---
+
+## Screenshots
+
+- **In-game 2x3 Map Art Station Signboard (with ImageFrame)**: `docx/images/signboard-ingame-2x3.png`
+- **Smooth Guided Transit with Live ActionBar ETA**: `docx/images/transit-actionbar-ride.png`
+- **Web Editor: Real-Time Per-Station SVG Signboard Customization**: `docx/images/web-editor-signboard.png`
 
 ---
 
 ## Why atrain?
 
-- **Zero-command setup**: Gold block + rails — sneak + right-click to open the GUI and set station names, directions, and multiple linked key stations
-- **Web Map Integration**: BlueMap support to instantly display station POIs and 3D route paths on your live web map
-- **Immersive info display**: Action bar shows previous / current / next stop, with dynamic chat prompts for transfer information
-- **Coupled trains & Anti-overlap**: Auto-finds empty spots for multiple players to prevent overlap. Adjacent carts auto-couple, full cruise on straights, auto slowdown on curves
-- **A* Auto Recording**: Built-in A* algorithm instantly paths between stations up to 100,000 blocks away, or use manual ride recording
-- **Multilingual**: Traditional Chinese, Simplified Chinese, English, and Japanese UI
+- **Zero-command setup**: Gold block + rails — sneak + right-click to open the GUI and set station names, English names, directions, and multiple linked key stations
+- **Built-in SVG Web Map & Web Editor**: View an interactive SVG transit map in your browser without extra plugins, edit stations, segment travel times, fares, and per-station SVG signboards on the web, and apply changes safely via `/tr apply <code>`
+- **Bidirectional Signboards & 2x3 Map Art**: Place `[atrain]` / `[車站]` signs that auto-detect forward/return platforms, or generate pixel-font SVG & 384x256 PNG signboards (with one-click **ImageFrame** 2x3 map creation)
+- **Player Stations & Vault Fares**: Players can own protected private stations with public/whitelist access control and Free, Flat, or Per-Block fares with optional owner payouts
+- **Multi-Player Consists & Centered Stops**: Players departing in the same direction auto-couple onto the waiting train and stop centered on the platform gold blocks, supporting both smooth guided transit and vanilla physics control
+- **A* Auto Recording & BlueMap**: Built-in A* algorithm paths up to 100,000 blocks instantly, with manual ride recording and optional BlueMap 3D marker sync
+- **Multilingual & In-Game Updater**: Traditional Chinese, Simplified Chinese, English, and Japanese UI, plus `/train version` and `/train update` for Release/Beta updates
 
-Want vanilla minecart physics back? Vanilla minecarts are ignored by default, or just set `train_control` to `false`.
+Want vanilla minecart physics back? Vanilla minecarts are ignored by default, or disable `train_control` / `cinematic_transit` in `config.yml`.
 
 ---
 
 ## Requirements
 
-| Item | Version |
-|------|---------|
-| Server | Paper **1.21+** |
-| Java | **21 or 25+** |
+| Item | Version / Notes |
+|------|-----------------|
+| Server | Paper **26.3+** |
+| Java | **25+** |
+| Optional | **Vault** (fares & owner payouts), **ImageFrame** (2x3 map signboards), **BlueMap** (3D web map markers) |
 
 ---
 
 ## Quick Start
 
-1. Download `atrain-x.x.x.jar` and place it in `plugins/` (Install BlueMap if desired)
+1. Download `atrain-3.3.0.jar` and place it in `plugins/` (Install Vault / ImageFrame if desired)
 2. Restart the server
 3. Place rails on top of a gold block → **sneak + right-click** to open the station GUI
 4. Set station name and direction; optionally place a diamond block under the rails as a speed block
-5. Place minecarts on the track — adjacent carts auto-couple, full speed on straights, auto slowdown on curves
-6. (Optional) Enable `auto_stop` in `config.yml` for full-consist station stops
+5. Run `/train` to create lines and add stops, or open `/train editor` to configure segment travel times and signboards in your browser
+6. Stand on gold blocks to view station info and right-click rails to spawn/board — multi-player consists couple and center automatically
 
 ---
 
 ## Features
 
-### Station info (gold block)
+### Station Info & Player Navigation (Gold Blocks)
 - Action bar shows previous / current / next stop, auto-reversed based on the platform side
-- Multiple key stations with bi-directional linking, dynamic chat prompts for transfers
-- Admin notes and dedicated station reorder GUI
-- Registered gold blocks are protected — permission required to break
+- Multiple key stations with bi-directional linking and `/tr` player navigation GUI (nearest station, route planner, automatic transfer prompts)
+- Optional English station name displayed on signboards, plus admin notes
+- Registered gold blocks are protected — only owners or permitted admins can edit/break
 
-### Web Map Integration (BlueMap)
-- Automatically syncs station markers (POIs) and 3D route paths to the web map
-- Route paths are rendered using their configured chat colors
+### Built-in SVG Web Map & Web Editor
+- Lightweight built-in HTTP server (default port `8765`) serving an interactive SVG map at `/` with zoom/pan, line filtering, station tooltips, and live signboard previews
+- Web editor (`/?tab=editor` or `/train editor`) for editing stops, segment travel times (uniform or proportional by distance), whitelists, fares, and **full-component SVG signboard overrides**
+- LuckPerms-style `/tr apply <code>` verification ensures web changes only take effect when confirmed by an admin in-game or via console
 
-### Coupled trains & Anti-overlap
-- Auto-finds empty adjacent rails when multiple players spawn carts to prevent overlap
-- Straights: full cruise; Curves / slopes: automatic slowdown
-- Adjacent carts auto-couple, with optional full consist auto-stop & depart
-- Isolated PDC tags — does not interfere with the vanilla physics of player-placed minecarts
+### Bidirectional Station Signboards (Signs + SVG / 2x3 Map Art)
+- Place signs with `[atrain]` or `[車站]` and a stop ID (or `/train sign bind`) to auto-detect forward/return direction and refresh on save
+- Built-in `/sign/<stopId>.svg` and `/sign/<stopId>.png` (384x256 native 2x3 map resolution); `/tr sign image auto true` auto-detects the nearest platform and runs ImageFrame `3 2 combined` creation
+- Bundles SIL OFL 1.1 pixel fonts and supports custom `.ttf`/`.otf` fonts in `plugins/atrain/fonts/`
 
-### Route recording & Guided transit
-- **A* Auto Pathfinding**: Instantly calculates and saves the track between stations (up to 100k blocks)
-- **Manual Recording**: Ride a minecart to record the route, with smart detection for dismounting
-- **Smart Path Preservation**: Automatically preserves unchanged track segments when reordering stations
-- Guided transit mode drives smoothly along the track and accurately stops at stations
+### Player-Owned Stations & Vault Fare System
+- Players with `atrain.station.own` (enabled by default) can claim and manage personal stations with public or whitelist access
+- Three fare modes: **Free**, **Flat**, and **Per-Block**, plus batch line pricing via `/train line fare`
+- Integrates with Vault for automatic fare deduction on boarding and continuing rides, with optional revenue payout to station owners
 
-### Speed blocks & Hang rail
-- **Speed blocks (diamond)**: Place under rails to set pass-over speeds via GUI
-- **Hang rail**: Minecarts stay suspended under iron bars at cruise speed
+### Multi-Player Consists, Centered Stops & Guided Transit
+- Auto-couples players boarding in the same direction into a single consist (default max 4 cars) and extends dwell buffer time
+- Calculates the exact geometric center of platform gold blocks so both single carts and multi-car consists stop centered on the platform (with unloaded-chunk refinement)
+- A* auto pathfinding (up to 100k blocks), manual ride recording, smooth S-curve cruise transit, and unified empty-consist cleanup
+
+### Speed Blocks, Hang Rail & BlueMap
+- **Speed blocks (diamond)**: Place under rails and sneak + right-click (or `/train speed`) to set pass-over speeds
+- **Hang rail**: Minecarts travel suspended under iron bars or configured blocks
+- **BlueMap (optional)**: Syncs station POIs and 3D route paths to BlueMap
 
 ---
 
-## Permissions (OP by default)
+## Permissions
 
-| Permission | Description |
-|------------|-------------|
-| `atrain.admin` | Full admin access |
-| `atrain.gui` | Open `/train` admin GUI |
-| `atrain.station.edit` | Sneak + right-click to edit gold block stations |
-| `atrain.speed.edit` | Sneak + right-click to edit speed diamond blocks |
-| `atrain.cart.spawn` | Right-click station to spawn a minecart |
-| `atrain.block.break` | Break registered stations and speed blocks |
+Admin permissions are OP by default; players have `atrain.user` and `atrain.station.own` by default.
 
-Use LuckPerms or similar to grant permissions to specific groups.
+| Permission | Description | Default |
+|------------|-------------|---------|
+| `atrain.user` | Use `/tr` navigation GUI and `/tr web` | Everyone |
+| `atrain.station.own` | Create and manage own private stations, whitelists, fares, and signs | Everyone |
+| `atrain.admin` | Full admin access (includes all child permissions) | OP |
+| `atrain.gui` | Open `/train` admin GUI, `/train stops`, `/train lines` | OP |
+| `atrain.station.edit` | Sneak + right-click to edit all gold block stations and line fares | OP |
+| `atrain.sign.edit` | Place, bind, and refresh all station signboards | OP |
+| `atrain.speed.edit` | Sneak + right-click or `/train speed` to edit speed diamond blocks | OP |
+| `atrain.cart.spawn` | Right-click station rails to spawn a minecart | OP |
+| `atrain.block.break` | Break registered stations and speed blocks | OP |
+
+Use LuckPerms or similar to grant `atrain.cart.spawn` to regular players if needed.
 
 ---
 
@@ -96,14 +116,22 @@ Use LuckPerms or similar to grant permissions to specific groups.
 
 | Command | Description |
 |---------|-------------|
-| `/train` / `/train gui` | Admin GUI |
-| `/train stops` | Station list |
-| `/train reload` | Reload config |
-| `/lang <locale>` | Switch language (zh_TW, zh_CN, en_US, ja_JP) |
+| `/train` / `/train gui` | Open GUI (navigation menu for players, admin menu for admins) |
+| `/train stops` / `/train lines` | Open station / line list GUI |
+| `/train web [reload\|editor]` | View web map URL, reload cache, or get web editor URL |
+| `/train apply <code>` | Apply changes from a web editor session |
+| `/train sign <bind\|unbind\|refresh\|image>` | Bind, unbind, refresh signs, or export SVG / ImageFrame 2x3 map art |
+| `/train station <public\|allow\|disallow\|fare\|english\|info>` | Manage station access, whitelist, fare, English name, and info |
+| `/train line fare <lineId> <free\|flat\|per_block> [amount]` | Batch-set fares for all stops on a line |
+| `/train version` / `/train update` | View version changelog and check/download updates |
+| `/train reload` | Reload config and web map cache |
+| `/lang <locale>` | Switch language (`zh_TW`, `zh_CN`, `en_US`, `ja_JP`) |
 
 ---
 
 ## Links
 
-- Full documentation & config: see project README
+- Command Wiki: see `docx/指令教學Wiki.md`
+- Player & Admin Guide: see `docx/玩家教學.md`
+- Full documentation & config: see project `README.md`
 - Changelog: see `docx/更新日誌.md`

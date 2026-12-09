@@ -10,11 +10,11 @@
 
 ### 繁中（建議）
 
-atrain 是 Minecraft Paper 1.21 火車與礦車站點插件，金磚零指令建站，礦車自動連結成列車，支援自動停車進出站、彎道減速、軌道錄製與多語言，適合鐵道 RPG 與生存伺服器
+atrain 是 Minecraft Paper 26.3+ 火車與礦車站點插件，金磚零指令建站，內建線上 SVG 路網圖與網頁編輯面板、2×3 車站看板、私人車站與 Vault 票價、多玩家列車編組與平滑導引，適合鐵道 RPG 與生存伺服器
 
 ### 英文（建議）
 
-atrain is a Minecraft Paper 1.21 train and minecart station plugin with zero command gold block stations auto coupling minecarts station auto stop curve slowdown route recording and multilingual support for railway RPG survival servers
+atrain is a Minecraft Paper 26.3+ train and station plugin with zero command gold block stations built-in SVG web map and editor 2x3 station signboards Vault fares multi-player train coupling and smooth guided transit for railway RPG servers
 
 ---
 
@@ -78,7 +78,7 @@ Google 很愛吃問答格式，容易出現在搜尋摘要與 People also ask。
 atrain 是 Minecraft Paper 伺服器用的火車與站點插件。用金磚和鐵軌就能建站，蹲下右鍵開啟 GUI，不需要記複雜指令。
 
 **atrain 支援哪個版本？**
-需要 Paper 1.21 以上與 Java 21 以上。
+需要 Paper 26.3 以上與 Java 25 以上。
 
 **atrain 怎麼讓礦車變成列車？**
 把多台礦車放在相鄰軌道上，插件會自動連結成一列。直線以設定速度巡航，彎道與上下坡會自動減速。
@@ -101,7 +101,7 @@ atrain 是 Minecraft Paper 伺服器用的火車與站點插件。用金磚和�
 atrain is a Minecraft Paper plugin for train and station gameplay. Create stations with gold blocks and rails using sneak right click GUI setup with no complex commands.
 
 **What Minecraft version does atrain support?**
-Paper 1.21 or newer with Java 21 or newer.
+Paper 26.3 or newer with Java 25 or newer.
 
 **How do minecarts become a train in atrain?**
 Place multiple minecarts on adjacent rails and the plugin auto couples them into one consist with cruise speed on straights and slowdown on curves.

@@ -2,6 +2,16 @@
 
 Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定站點資訊顯示。內建可選的**連結列車控速**：直線跑滿速、彎道與上下坡自動減速、相鄰礦車自動連結成一列並整列進站發車。
 
+## 實機與介面預覽
+
+| 2×3 地圖繪車站看板（搭配 ImageFrame） | 平滑導引乘車與即時到站倒數 |
+|---|---|
+| ![天空之城 2×3 車站看板](docx/images/signboard-ingame-2x3.png) | ![平滑導引乘車與到站倒數](docx/images/transit-actionbar-ride.png) |
+
+| 網頁編輯面板：站點專屬 SVG 看板即時預覽與全元件覆寫 |
+|---|
+| ![網頁編輯面板站點看板編輯](docx/images/web-editor-signboard.png) |
+
 ## 功能
 
 ### 資訊顯示（核心）
@@ -66,17 +76,21 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 
 | 指令 | 說明 |
 |------|------|
-| `/train` / `/train gui` | 管理介面 |
-| `/train stops` | 站點列表 |
+| `/train` / `/train gui` | 管理介面（一般玩家開啟導覽選單） |
+| `/train stops` / `/train lines` | 站點／路線列表 |
+| `/train speed` | 對準調速鑽石塊開啟設定介面 |
 | `/train web [reload\|editor]` | 查詢線上路網圖/編輯面板網址，或清除重整地圖快取（`reload`/`editor` 限管理員） |
 | `/train editor` | 取得網頁編輯面板網址（限管理員） |
 | `/train apply <代碼>` | 套用網頁編輯面板產生的變更工作階段（限管理員或終端機） |
-| `/train sign <bind\|unbind\|refresh>` | 綁定、解除綁定或重新整理車站告示牌看板 |
+| `/train sign <bind\|unbind\|refresh\|image>` | 綁定、解除綁定、刷新告示牌或產生 SVG／ImageFrame 2×3 看板 |
 | `/train station <public\|allow\|disallow\|fare\|english\|info>` | 設定車站公開/白名單存取、票價、英文站名與查詢車站資訊 |
+| `/train line fare <lineId> <free\|flat\|per_block> [金額]` | 批次設定整條路線站點票價 |
 | `/train version` | 查詢目前與最新版本及動態發布日誌 |
 | `/train update [check\|download] [release\|beta\|auto]` | 檢查與下載最新版本（自動下載至 plugins 目錄並置換舊版 Jar） |
 | `/train reload` | 重新載入（管理員） |
 | `/lang <語言>` | 切換語言 |
+
+完整指令參數與權限說明見 [docx/指令教學Wiki.md](docx/指令教學Wiki.md)。
 
 
 
@@ -153,7 +167,7 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 
 ## 玩家教學
 
-完整搭車與建站說明見 [docx/玩家教學.md](docx/玩家教學.md)。遊戲內亦可 `/train gui` → 教學指南。
+完整搭車與建站說明見 [docx/玩家教學.md](docx/玩家教學.md)，完整指令手冊見 [docx/指令教學Wiki.md](docx/指令教學Wiki.md)。遊戲內亦可 `/train gui` → 教學指南。
 
 ## 字型出處與授權聲明（SIL OFL 1.1）
 
