@@ -202,6 +202,38 @@ public class Stop {
         return isReturnPlatformAt(loc) && !isOnForwardPlatform(loc);
     }
 
+    /**
+     * 判斷指定位置是否屬於或較靠近回程月台（供看板生圖自動判定去/回程使用）。
+     * 若未設定回程金磚，一律回傳 false；若未直接踩在金磚上，則比較與去程／回程金磚的最短距離。
+     */
+    public boolean isCloserToReturnPlatform(Location loc) {
+        if (loc == null || loc.getWorld() == null || !loc.getWorld().getName().equals(world)) return false;
+        if (returnGoldBlockKeys.isEmpty()) return false;
+        if (isOnReturnPlatformOnly(loc)) return true;
+        if (isOnForwardPlatform(loc)) return false;
+
+        double minForwardDistSq = Double.MAX_VALUE;
+        for (long packed : goldBlockKeys) {
+            if (returnGoldBlockKeys.contains(packed)) continue;
+            double dx = (BlockCoords.unpackX(packed) + 0.5) - loc.getX();
+            double dy = (BlockCoords.unpackY(packed) + 1.0) - loc.getY();
+            double dz = (BlockCoords.unpackZ(packed) + 0.5) - loc.getZ();
+            double distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq < minForwardDistSq) minForwardDistSq = distSq;
+        }
+
+        double minReturnDistSq = Double.MAX_VALUE;
+        for (long packed : returnGoldBlockKeys) {
+            double dx = (BlockCoords.unpackX(packed) + 0.5) - loc.getX();
+            double dy = (BlockCoords.unpackY(packed) + 1.0) - loc.getY();
+            double dz = (BlockCoords.unpackZ(packed) + 0.5) - loc.getZ();
+            double distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq < minReturnDistSq) minReturnDistSq = distSq;
+        }
+
+        return minReturnDistSq < minForwardDistSq;
+    }
+
     /** 依行駛方向取得月台鐵軌上的礦車停靠點 */
     public Location getRailLocation(TravelDirection direction) {
         World w = Bukkit.getWorld(world);

@@ -343,11 +343,11 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             com.avery.atrain.manager.StopManager stopMgr
     ) {
         Stop stop = null;
-        SignDirectionMode mode = SignDirectionMode.FORWARD;
+        SignDirectionMode mode = SignDirectionMode.AUTO;
         if (args.length >= 3) {
             SignDirectionMode maybeMode = parseSignDirectionMode(args[2]);
             if (maybeMode != null && stopMgr.getStop(args[2]) == null) {
-                mode = (maybeMode == SignDirectionMode.RETURN) ? SignDirectionMode.RETURN : SignDirectionMode.FORWARD;
+                mode = maybeMode;
             } else {
                 stop = stopMgr.getStop(args[2]);
                 if (stop == null) {
@@ -358,7 +358,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
         }
         if (stop == null) {
             if (!(sender instanceof Player p)) {
-                sender.sendMessage(TextUtil.component("§c請指定站點 ID：/train sign image <stopId> [forward|return]"));
+                sender.sendMessage(TextUtil.component("§c請指定站點 ID：/train sign image <stopId> [auto|forward|return]"));
                 return;
             }
             stop = signMgr.findNearestStop(p.getLocation(), 32.0);
@@ -376,15 +376,17 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
         if (args.length >= 4) {
             SignDirectionMode explicitMode = parseSignDirectionMode(args[3]);
             if (explicitMode == null) {
-                sender.sendMessage(TextUtil.component("§c無效的方向參數，請使用 forward 或 return。"));
+                sender.sendMessage(TextUtil.component("§c無效的方向參數，請使用 auto、forward 或 return。"));
                 return;
             }
-            mode = (explicitMode == SignDirectionMode.RETURN) ? SignDirectionMode.RETURN : SignDirectionMode.FORWARD;
+            mode = explicitMode;
         }
 
-        String dirParam = (mode == SignDirectionMode.RETURN) ? "return" : "forward";
+        Location playerLoc = (sender instanceof Player p) ? p.getLocation() : null;
+        SignDirectionMode effectiveMode = resolveImageDirectionMode(stop, mode, playerLoc);
+        String dirParam = (effectiveMode == SignDirectionMode.RETURN) ? "return" : "forward";
         var generator = new com.avery.atrain.web.StationSignboardGenerator(plugin);
-        var data = generator.resolveData(stop, mode, null, null);
+        var data = generator.resolveData(stop, effectiveMode, null, null);
         String svg = generator.generateSvg(data);
 
         File outDir = new File(plugin.getDataFolder(), "signs-svg");
@@ -400,7 +402,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        String dirLabel = (mode == SignDirectionMode.RETURN) ? "回程" : "去程";
+        String dirLabel = (effectiveMode == SignDirectionMode.RETURN) ? "回程" : "去程";
         sender.sendMessage(TextUtil.component("§a已生成車站看板 SVG（§f" + TextUtil.escapePlain(data.stationName())
                 + "§a / " + dirLabel + "）：§7plugins/atrain/signs-svg/" + outFile.getName()));
 
@@ -411,7 +413,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             String encodedId = URLEncoder.encode(stop.getId(), StandardCharsets.UTF_8).replace("+", "%20");
             String svgUrl = "http://" + host + ":" + port + "/sign/" + encodedId + ".svg?dir=" + dirParam;
             String pngUrl = "http://" + host + ":" + port + "/sign/" + encodedId + ".png?dir=" + dirParam;
-            String ifCmd = "/imageframe create " + safeFileId + "_" + dirParam + " " + pngUrl + " 3 2";
+            String ifCmd = buildImageFrameCommand(safeFileId, dirParam, pngUrl);
 
             sender.sendMessage(TextUtil.component("§7SVG 預覽: §b" + svgUrl)
                     .clickEvent(ClickEvent.openUrl(svgUrl))
@@ -428,6 +430,22 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
         } else {
             sender.sendMessage(TextUtil.component("§e提示：目前 Web 伺服器未啟動，僅輸出本機 SVG 檔案；啟用 web-map 後即可搭配 ImageFrame 透過 URL 載入 2×3 地圖繪。"));
         }
+    }
+
+    /** 依請求模式與玩家目前位置自動判定生圖方向（未明確指定時優先依月台位置切換去/回程） */
+    public static SignDirectionMode resolveImageDirectionMode(Stop stop, SignDirectionMode requestedMode, Location playerLoc) {
+        if (requestedMode == SignDirectionMode.FORWARD || requestedMode == SignDirectionMode.RETURN) {
+            return requestedMode;
+        }
+        if (stop != null && playerLoc != null && stop.isCloserToReturnPlatform(playerLoc)) {
+            return SignDirectionMode.RETURN;
+        }
+        return SignDirectionMode.FORWARD;
+    }
+
+    /** 組合 ImageFrame 3×2 合併地圖繪建立指令 */
+    public static String buildImageFrameCommand(String safeFileId, String dirParam, String pngUrl) {
+        return "/imageframe create " + safeFileId + "_" + dirParam + " " + pngUrl + " 3 2 combined";
     }
 
     public static boolean isWithinStationSignRange(Location signLoc, Stop stop, double maxDistance) {
@@ -903,7 +921,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 return filter(List.of("auto", "forward", "return"), args[3]);
             }
             if ("sign".equals(root) && ("image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
-                return filter(List.of("forward", "return"), args[3]);
+                return filter(List.of("auto", "forward", "return"), args[3]);
             }
             if ("station".equals(root) && canUseStationCommand(sender)) {
                 return switch (sub) {
