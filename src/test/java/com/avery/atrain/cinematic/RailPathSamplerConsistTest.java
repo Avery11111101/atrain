@@ -387,10 +387,44 @@ public class RailPathSamplerConsistTest {
         assertEquals(head.getX(), aligned.get(0).getX(), 0.05, "發車起點應銜接至實際車頭位置");
     }
 
+    @Test
+    @DisplayName("測試發車時目標站點區塊尚未載入：仍能依該方向金磚座標推算正中間停靠點，避免停在首顆進站金磚")
+    void testArrivalCentersEvenWhenDestinationChunkUnloaded() {
+        TestRailWorld w = new TestRailWorld("unloaded_dest_world");
+        w.chunkLoaded = false;
+        Stop stop = new Stop("s_unloaded", "Unloaded Dest", "unloaded_dest_world");
+        // 模擬目標站有 7 顆金磚 x=100..106（正中間 103.5），列車從 x=200 (-X) 進站至首顆 x=106.5
+        for (int x = 100; x <= 106; x++) {
+            stop.addGoldBlock(x, 63, 0);
+        }
+
+        List<Location> approach = List.of(
+                new Location(w.world, 200.5, 64.0, 0.5),
+                new Location(w.world, 106.5, 64.0, 0.5)
+        );
+        RailPathSampler.PlatformStopTarget target = RailPathSampler.buildArrivalPlatformPath(
+                approach, stop, TravelDirection.FORWARD, 8.0);
+
+        Location center = RailPathSampler.sampleAtDistance(target.path(), target.centerDistance());
+        assertNotNull(center);
+        assertEquals(103.5, center.getX(), 0.35,
+                "目標區塊未載入時仍應推算至整排金磚正中間 (~103.5)，而非停在首顆 106.5");
+
+        double spacing = 1.4;
+        double headDist = CinematicTransitTask.computeCenteredHeadDistance(
+                target.centerDistance(), 2, spacing, target.totalLength());
+        Location head = RailPathSampler.sampleAtDistance(target.path(), headDist);
+        Location tail = RailPathSampler.sampleAtDistance(target.path(), headDist - spacing);
+        assertNotNull(head);
+        assertNotNull(tail);
+        assertEquals(103.5, (head.getX() + tail.getX()) * 0.5, 0.35, "兩輛車正中間應位於金磚中心 ~103.5");
+    }
+
     private static final class TestRailWorld {
         final Map<String, Material> types = new HashMap<>();
         final Map<String, Rail.Shape> shapes = new HashMap<>();
         final World world;
+        boolean chunkLoaded = true;
 
         TestRailWorld(String name) {
             World[] ref = new World[1];
@@ -399,7 +433,7 @@ public class RailPathSamplerConsistTest {
                     new Class<?>[]{World.class},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "getName" -> name;
-                        case "isChunkLoaded" -> true;
+                        case "isChunkLoaded" -> chunkLoaded;
                         case "getBlockAt" -> {
                             if (args.length == 3) {
                                 yield blockAt(((Number) args[0]).intValue(), ((Number) args[1]).intValue(), ((Number) args[2]).intValue(), ref[0]);

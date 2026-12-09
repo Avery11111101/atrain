@@ -202,6 +202,12 @@ public final class RailPathSampler {
         return backward;
     }
 
+    /** 判斷指定座標所在區塊是否已載入 */
+    public static boolean isLocationChunkLoaded(Location loc) {
+        if (loc == null || loc.getWorld() == null) return false;
+        return loc.getWorld().isChunkLoaded(loc.getBlockX() >> 4, loc.getBlockZ() >> 4);
+    }
+
     /**
      * 建立進站停靠路徑：沿進站方向走完整個目標月台金磚區段並額外延伸前方緩衝軌道，
      * 同時計算出該月台金磚區段正中間在路徑上的弧長距離，供單輛或多輛列車居中停靠使用。
@@ -211,14 +217,78 @@ public final class RailPathSampler {
         if (path == null || path.size() < 2) {
             return new PlatformStopTarget(path, 0.0, totalLength(path));
         }
-        List<Location> extended = extendAlongPlatform(
-                path, targetStop, direction, Math.max(0.0, extraBufferBlocks), false);
+        Location end = path.get(path.size() - 1);
+        List<Location> extended;
+        if (isLocationChunkLoaded(end)) {
+            extended = extendAlongPlatform(
+                    path, targetStop, direction, Math.max(0.0, extraBufferBlocks), false);
+        } else {
+            extended = extendUnloadedArrivalPath(
+                    path, targetStop, direction, Math.max(0.0, extraBufferBlocks));
+        }
         double total = totalLength(extended);
         double centerDist = findPlatformCenterDistance(extended, targetStop, direction);
         if (Double.isNaN(centerDist)) {
             centerDist = total;
         }
         return new PlatformStopTarget(extended, centerDist, total);
+    }
+
+    /**
+     * 發車時若目的地月台區塊尚未載入，依據記憶體中已儲存的該方向金磚座標沿進站方向推算延伸長度，
+     * 避免抵達距計算先落單在首顆金磚（待列車接近、區塊載入後仍會再以真實軌道重新精煉）。
+     */
+    private static List<Location> extendUnloadedArrivalPath(
+            List<Location> path, Stop targetStop, TravelDirection direction, double extraBufferBlocks) {
+        if (path == null || path.size() < 2 || targetStop == null) {
+            return path;
+        }
+        Location end = path.get(path.size() - 1);
+        if (end == null || end.getWorld() == null) {
+            return path;
+        }
+        Vector dir = null;
+        for (int i = path.size() - 2; i >= 0; i--) {
+            Location prev = path.get(i);
+            if (prev != null && Objects.equals(prev.getWorld(), end.getWorld())) {
+                Vector diff = end.toVector().subtract(prev.toVector());
+                diff.setY(0);
+                if (diff.lengthSquared() > 1e-4) {
+                    dir = diff.normalize();
+                    break;
+                }
+            }
+        }
+        if (dir == null) {
+            return path;
+        }
+
+        double maxForwardProj = 0.0;
+        for (String key : targetStop.getPlatformGoldBlocks(direction)) {
+            int[] p = Stop.parseKey(key);
+            if (p == null) continue;
+            double proj = (p[0] + 0.5 - end.getX()) * dir.getX()
+                    + (p[2] + 0.5 - end.getZ()) * dir.getZ();
+            if (proj > maxForwardProj) {
+                maxForwardProj = proj;
+            }
+        }
+        double totalExtend = maxForwardProj + Math.max(0.0, extraBufferBlocks);
+        if (totalExtend < 0.25) {
+            return path;
+        }
+
+        List<Location> extended = new ArrayList<>(path);
+        int steps = Math.max(1, (int) Math.ceil(totalExtend / DENSIFY_STEP));
+        for (int s = 1; s <= steps; s++) {
+            double dist = Math.min(totalExtend, s * DENSIFY_STEP);
+            extended.add(new Location(
+                    end.getWorld(),
+                    end.getX() + dir.getX() * dist,
+                    end.getY(),
+                    end.getZ() + dir.getZ() * dist));
+        }
+        return extended;
     }
 
     private static List<Location> extendAlongPlatform(

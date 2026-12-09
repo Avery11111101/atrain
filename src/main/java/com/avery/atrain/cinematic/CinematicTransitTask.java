@@ -62,6 +62,8 @@ public final class CinematicTransitTask {
     private String targetStopId;
     private Phase phase = Phase.DWELLING;
     private List<Location> path = List.of();
+    private List<Location> arrivalBasePath = List.of();
+    private boolean arrivalPlatformNeedsRefine;
     private double totalLength;
     private double arrivalCenterDist;
     private double arrivalTargetHeadDist;
@@ -309,6 +311,8 @@ public final class CinematicTransitTask {
 
         path = RailPathSampler.betweenStops(currentStop, target, plugin.getRouteManager(), direction);
         if (path == null || path.size() < 2) {
+            arrivalBasePath = List.of();
+            arrivalPlatformNeedsRefine = false;
             Location fromLoc = currentStop.getRailLocation(direction);
             Location toLoc = target.getRailLocation(direction);
             if (fromLoc == null || toLoc == null) {
@@ -326,21 +330,18 @@ public final class CinematicTransitTask {
             totalLength = RailPathSampler.totalLength(path);
             arrivalCenterDist = totalLength;
         } else {
-            RailPathSampler.PlatformStopTarget stopTarget = RailPathSampler.buildArrivalPlatformPath(
-                    path, target, direction, extraBuffer);
-            path = stopTarget.path();
             RideableMinecart headCart = getHeadCart();
-            double trimOffset = 0.0;
             if (headCart != null && headCart.isValid() && !headCart.isDead()) {
-                double beforeLen = RailPathSampler.totalLength(path);
                 path = RailPathSampler.alignPathStart(path, headCart.getLocation(), currentStop);
-                trimOffset = Math.max(0.0, beforeLen - RailPathSampler.totalLength(path));
             }
-            totalLength = RailPathSampler.totalLength(path);
-            double recomputedCenter = RailPathSampler.findPlatformCenterDistance(path, target, direction);
-            arrivalCenterDist = !Double.isNaN(recomputedCenter)
-                    ? recomputedCenter
-                    : Math.max(0.0, stopTarget.centerDistance() - trimOffset);
+            arrivalBasePath = path;
+            Location endPoint = arrivalBasePath.get(arrivalBasePath.size() - 1);
+            arrivalPlatformNeedsRefine = !RailPathSampler.isLocationChunkLoaded(endPoint);
+            RailPathSampler.PlatformStopTarget stopTarget = RailPathSampler.buildArrivalPlatformPath(
+                    arrivalBasePath, target, direction, extraBuffer);
+            path = stopTarget.path();
+            totalLength = stopTarget.totalLength();
+            arrivalCenterDist = stopTarget.centerDistance();
         }
         arrivalTargetHeadDist = computeCenteredHeadDistance(
                 arrivalCenterDist, getValidCarCount(), carSpacing, totalLength);
@@ -391,6 +392,10 @@ public final class CinematicTransitTask {
         if (phase != Phase.MOVING) return;
 
         moveElapsed++;
+        if (arrivalPlatformNeedsRefine
+                && (moveElapsed == 1 || moveElapsed % 10 == 0 || moveElapsed >= moveTicks - 5)) {
+            refineArrivalPlatformTargetIfReady();
+        }
         double progress = Math.min(1.0, moveElapsed / (double) moveTicks);
         double headDist = arrivalTargetHeadDist * RailPathSampler.smoothTransit(progress);
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
@@ -523,6 +528,9 @@ public final class CinematicTransitTask {
         if (target == null) {
             cancel();
             return;
+        }
+        if (arrivalPlatformNeedsRefine) {
+            refineArrivalPlatformTargetIfReady();
         }
         Location fallbackEnd = null;
         double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
@@ -806,6 +814,33 @@ public final class CinematicTransitTask {
             return Math.min(maxLength, Math.max(0.0, raw));
         }
         return Math.max(0.0, raw);
+    }
+
+    /** 當發車時目的地月台區塊尚未載入，於行駛途中區塊載入後以真實軌道重新計算金磚正中間停靠點 */
+    private void refineArrivalPlatformTargetIfReady() {
+        if (!arrivalPlatformNeedsRefine || arrivalBasePath == null || arrivalBasePath.size() < 2) {
+            return;
+        }
+        Location endPoint = arrivalBasePath.get(arrivalBasePath.size() - 1);
+        if (!RailPathSampler.isLocationChunkLoaded(endPoint)) {
+            return;
+        }
+        Stop target = targetStopId != null ? plugin.getStopManager().getStop(targetStopId) : null;
+        if (target == null) {
+            arrivalPlatformNeedsRefine = false;
+            return;
+        }
+        arrivalPlatformNeedsRefine = false;
+        double carSpacing = plugin.getConfigManager().getTrainConsistCarSpacing();
+        int maxCars = Math.max(1, plugin.getConfigManager().getTrainConsistMaxCars());
+        double extraBuffer = Math.max(8.0, maxCars * carSpacing);
+        RailPathSampler.PlatformStopTarget stopTarget = RailPathSampler.buildArrivalPlatformPath(
+                arrivalBasePath, target, direction, extraBuffer);
+        path = stopTarget.path();
+        totalLength = stopTarget.totalLength();
+        arrivalCenterDist = stopTarget.centerDistance();
+        arrivalTargetHeadDist = computeCenteredHeadDistance(
+                arrivalCenterDist, getValidCarCount(), carSpacing, totalLength);
     }
 
     /**
