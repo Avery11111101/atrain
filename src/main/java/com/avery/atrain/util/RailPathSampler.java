@@ -70,6 +70,139 @@ public final class RailPathSampler {
     }
 
     /**
+     * 建立停靠站點的完整月台區段路徑：從 {@code betweenStops(stop, nextStop)} 的起點出發方向往反方向
+     * 延伸走完整個月台金磚區段並加上後方緩衝軌道，確保不論 {@code stop.getRailLocation(direction)}
+     * 位於月台哪一端，都能精準計算整排金磚正中間並讓多節車廂沿真實鐵軌置中停靠。
+     */
+    public static PlatformStopTarget buildPlatformSpanPath(
+            Stop stop, Stop nextStop, com.avery.atrain.manager.RouteManager routeManager,
+            TravelDirection direction, double backBufferBlocks) {
+        if (stop == null || nextStop == null) {
+            return new PlatformStopTarget(List.of(), Double.NaN, 0.0);
+        }
+        List<Location> departPath = betweenStops(stop, nextStop, routeManager, direction);
+        return buildPlatformSpanFromDepartPath(departPath, stop, direction, backBufferBlocks);
+    }
+
+    public static PlatformStopTarget buildPlatformSpanFromDepartPath(
+            List<Location> departPath, Stop stop, TravelDirection direction, double backBufferBlocks) {
+        if (departPath == null || departPath.size() < 2 || stop == null) {
+            return new PlatformStopTarget(departPath != null ? departPath : List.of(), Double.NaN,
+                    totalLength(departPath));
+        }
+
+        List<Location> backPrefix = collectPlatformBackwardPrefix(
+                departPath, stop, direction, Math.max(0.0, backBufferBlocks));
+        List<Location> combined;
+        if (!backPrefix.isEmpty()) {
+            List<Location> merged = new ArrayList<>(backPrefix.size() + departPath.size());
+            merged.addAll(backPrefix);
+            merged.addAll(departPath);
+            combined = densifyAndSnap(merged);
+        } else {
+            combined = departPath;
+        }
+
+        double total = totalLength(combined);
+        double centerDist = findPlatformCenterDistance(combined, stop, direction);
+        return new PlatformStopTarget(combined, centerDist, total);
+    }
+
+    private static List<Location> collectPlatformBackwardPrefix(
+            List<Location> departPath, Stop stop, TravelDirection direction, double backBufferBlocks) {
+        if (departPath == null || departPath.size() < 2 || stop == null) {
+            return List.of();
+        }
+        Location start = departPath.get(0);
+        if (start == null || start.getWorld() == null) {
+            return List.of();
+        }
+        World world = start.getWorld();
+        if (!world.isChunkLoaded(start.getBlockX() >> 4, start.getBlockZ() >> 4)) {
+            return List.of();
+        }
+        Vector backDir = null;
+        for (int i = 1; i < departPath.size(); i++) {
+            Location next = departPath.get(i);
+            if (next != null && Objects.equals(next.getWorld(), world)) {
+                Vector diff = start.toVector().subtract(next.toVector());
+                diff.setY(0);
+                if (diff.lengthSquared() > 1e-4) {
+                    backDir = diff.normalize();
+                    break;
+                }
+            }
+        }
+        if (backDir == null) {
+            return List.of();
+        }
+
+        Block currentRail = RailUtil.findRailBlock(start);
+        if (currentRail == null) {
+            currentRail = RailUtil.findNearestRailBlock(start, 1);
+        }
+        if (currentRail == null) {
+            return List.of();
+        }
+
+        Set<String> visited = new HashSet<>();
+        String startKey = RailUtil.blockKey(currentRail);
+        if (startKey != null) visited.add(startKey);
+        for (int i = 1; i < Math.min(departPath.size(), 12); i++) {
+            Location aheadLoc = departPath.get(i);
+            Block aheadRail = RailUtil.findRailBlock(aheadLoc);
+            if (aheadRail != null) {
+                String aheadKey = RailUtil.blockKey(aheadRail);
+                if (aheadKey != null) visited.add(aheadKey);
+            }
+        }
+
+        List<Location> backward = new ArrayList<>();
+        boolean enteredPlatform = matchesPlatform(stop, start, direction);
+        double bufferWalked = 0.0;
+        Vector dir = backDir;
+
+        for (int step = 0; step < 64; step++) {
+            Block nextRail = findNextPlatformRail(currentRail, dir, stop, direction, visited);
+            if (nextRail == null) break;
+            if (!world.isChunkLoaded(nextRail.getX() >> 4, nextRail.getZ() >> 4)) break;
+            String nextKey = RailUtil.blockKey(nextRail);
+            if (nextKey == null || !visited.add(nextKey)) break;
+
+            Location curLoc = RailUtil.cartPositionOnRail(currentRail);
+            Location nextLoc = RailUtil.cartPositionOnRail(nextRail);
+            boolean onPlatform = matchesPlatform(stop, nextLoc, direction);
+            if (!onPlatform) {
+                if (enteredPlatform) {
+                    if (bufferWalked >= backBufferBlocks) {
+                        break;
+                    }
+                    bufferWalked += curLoc.distance(nextLoc);
+                } else if (step >= 6) {
+                    break;
+                }
+            } else {
+                enteredPlatform = true;
+                bufferWalked = 0.0;
+            }
+
+            Vector stepDir = nextLoc.toVector().subtract(curLoc.toVector());
+            stepDir.setY(0);
+            if (stepDir.lengthSquared() > 1e-4) {
+                dir = stepDir.normalize();
+            }
+            backward.add(nextLoc);
+            currentRail = nextRail;
+        }
+
+        if (backward.isEmpty()) {
+            return List.of();
+        }
+        java.util.Collections.reverse(backward);
+        return backward;
+    }
+
+    /**
      * 建立進站停靠路徑：沿進站方向走完整個目標月台金磚區段並額外延伸前方緩衝軌道，
      * 同時計算出該月台金磚區段正中間在路徑上的弧長距離，供單輛或多輛列車居中停靠使用。
      */
@@ -144,7 +277,7 @@ public final class RailPathSampler {
         double bufferWalked = 0.0;
 
         for (int step = 0; step < 64; step++) {
-            Block nextRail = findNextPlatformRail(currentRail, dir, targetStop, visited);
+            Block nextRail = findNextPlatformRail(currentRail, dir, targetStop, direction, visited);
             if (nextRail == null) break;
             if (!world.isChunkLoaded(nextRail.getX() >> 4, nextRail.getZ() >> 4)) break;
             String nextKey = RailUtil.blockKey(nextRail);
@@ -264,7 +397,8 @@ public final class RailPathSampler {
     /**
      * 沿目前軌道尋找下一格前進軌道（支援進站 90 度彎道與上下坡，並優先進入目標站點金磚月台）。
      */
-    private static Block findNextPlatformRail(Block current, Vector dir, Stop targetStop, Set<String> visited) {
+    private static Block findNextPlatformRail(Block current, Vector dir, Stop targetStop,
+                                              TravelDirection direction, Set<String> visited) {
         if (current == null || current.getWorld() == null) return null;
         World world = current.getWorld();
         Location curLoc = RailUtil.cartPositionOnRail(current);
@@ -305,7 +439,7 @@ public final class RailPathSampler {
                     if (!enforceConnected && dot < -0.5) continue;
 
                     Location candLoc = RailUtil.cartPositionOnRail(candidate);
-                    boolean onPlatform = targetStop.containsRail(candLoc);
+                    boolean onPlatform = matchesPlatform(targetStop, candLoc, direction);
                     double score = (onPlatform ? 1000.0 : 0.0) + (matchesShape ? 100.0 : 0.0) + dot;
                     if (score > bestScore) {
                         bestScore = score;
@@ -344,6 +478,23 @@ public final class RailPathSampler {
             }
         }
         if (bestDistSq > 9.0) {
+            if (nearestIdx == 0 && bestDistSq <= 1024.0
+                    && currentStop != null && matchesPlatform(currentStop, actualHeadLoc, null)) {
+                Location p1 = path.get(1);
+                if (p1 != null && Objects.equals(p1.getWorld(), actualHeadLoc.getWorld())) {
+                    Vector seg = p1.toVector().subtract(p0.toVector());
+                    Vector rel = actualHeadLoc.toVector().subtract(p0.toVector());
+                    seg.setY(0);
+                    rel.setY(0);
+                    if (seg.dot(rel) <= 0.0) {
+                        Location snappedHead = snapToRailHeight(actualHeadLoc);
+                        List<Location> prepended = new ArrayList<>();
+                        prepended.add(snappedHead != null ? snappedHead : actualHeadLoc.clone());
+                        prepended.addAll(path);
+                        return densifyAndSnap(prepended);
+                    }
+                }
+            }
             return path;
         }
         if (nearestIdx == 0) {
@@ -356,6 +507,13 @@ public final class RailPathSampler {
             seg.setY(0);
             rel.setY(0);
             if (seg.dot(rel) <= 0.0) {
+                if (currentStop != null && matchesPlatform(currentStop, actualHeadLoc, null)) {
+                    Location snappedHead = snapToRailHeight(actualHeadLoc);
+                    List<Location> prepended = new ArrayList<>();
+                    prepended.add(snappedHead != null ? snappedHead : actualHeadLoc.clone());
+                    prepended.addAll(path);
+                    return densifyAndSnap(prepended);
+                }
                 return path;
             }
         }

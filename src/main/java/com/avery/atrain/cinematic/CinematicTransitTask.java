@@ -243,6 +243,7 @@ public final class CinematicTransitTask {
         if (cancelled) return;
         phase = Phase.DWELLING;
         freezeAll();
+        recenterDwellingCars();
 
         int effectiveDwell = Math.max(0, dwellTicks);
         long now = plugin.getServer().getCurrentTick();
@@ -747,20 +748,21 @@ public final class CinematicTransitTask {
 
         Stop nextStop = targetStopId != null ? plugin.getStopManager().getStop(targetStopId) : null;
         if (nextStop != null) {
-            List<Location> departPath = RailPathSampler.betweenStops(
-                    currentStop, nextStop, plugin.getRouteManager(), direction);
-            if (departPath != null && departPath.size() >= 2) {
-                double centerDist = RailPathSampler.findPlatformCenterDistance(departPath, currentStop, direction);
-                if (Double.isNaN(centerDist)) centerDist = 0.0;
-                double departLen = RailPathSampler.totalLength(departPath);
+            int maxCars = Math.max(1, plugin.getConfigManager().getTrainConsistMaxCars());
+            double backBuffer = Math.max(8.0, maxCars * carSpacing);
+            RailPathSampler.PlatformStopTarget spanTarget = RailPathSampler.buildPlatformSpanPath(
+                    currentStop, nextStop, plugin.getRouteManager(), direction, backBuffer);
+            List<Location> spanPath = spanTarget.path();
+            double centerDist = spanTarget.centerDistance();
+            if (spanPath != null && spanPath.size() >= 2 && !Double.isNaN(centerDist)) {
                 double headDist = computeCenteredHeadDistance(
-                        centerDist, validEntries.size(), carSpacing, departLen);
-                applyDwellPositions(validEntries, departPath, headDist, carSpacing, false);
+                        centerDist, validEntries.size(), carSpacing, spanTarget.totalLength());
+                applyDwellPositions(validEntries, spanPath, headDist, carSpacing, false);
                 return;
             }
         }
 
-        if (validEntries.size() == 1) {
+        if (validEntries.size() == 1 && org.bukkit.Bukkit.getServer() != null) {
             Location centerLoc = currentStop.getPlatformCenterRailLocation(direction);
             if (centerLoc != null) {
                 CarEntry entry = validEntries.get(0);

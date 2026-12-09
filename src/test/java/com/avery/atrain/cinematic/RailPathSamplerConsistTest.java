@@ -346,6 +346,47 @@ public class RailPathSamplerConsistTest {
         assertEquals(4.5, retCenter.getZ(), 0.05);
     }
 
+    @Test
+    @DisplayName("測試出發站第一顆金磚位於最前端時：仍能向後掃描全月台金磚並讓兩輛車居中停靠")
+    void testPlatformSpanPathCentersWhenGoldKeyIsAtFrontEnd() {
+        TestRailWorld w = new TestRailWorld("front_gold_platform");
+        for (int x = 0; x <= 25; x++) {
+            w.putRail(x, 64, 0, Material.POWERED_RAIL, Rail.Shape.EAST_WEST);
+        }
+        Stop stop = new Stop("s_front", "Front Key Stop", "front_gold_platform");
+        // 故意先加入最前端金磚 x=14，再加入 x=13..10（模擬停靠點取到最前端金磚的狀況）
+        for (int x = 14; x >= 10; x--) {
+            stop.addGoldBlock(x, 63, 0);
+        }
+
+        // 模擬 betweenStops 從最前端金磚 x=14.5 出發往 +X 開往下一站
+        List<Location> departOnly = List.of(
+                new Location(w.world, 14.5, 64.0, 0.5),
+                new Location(w.world, 25.5, 64.0, 0.5)
+        );
+        RailPathSampler.PlatformStopTarget spanTarget = RailPathSampler.buildPlatformSpanFromDepartPath(
+                departOnly, stop, TravelDirection.FORWARD, 8.0);
+
+        Location centerLoc = RailPathSampler.sampleAtDistance(spanTarget.path(), spanTarget.centerDistance());
+        assertNotNull(centerLoc);
+        assertEquals(12.5, centerLoc.getX(), 0.05, "應向後掃描完整 5 顆金磚 (10..14) 並居中於 12.5");
+
+        double spacing = 1.4;
+        double headDist = CinematicTransitTask.computeCenteredHeadDistance(
+                spanTarget.centerDistance(), 2, spacing, spanTarget.totalLength());
+        Location head = RailPathSampler.sampleAtDistance(spanTarget.path(), headDist);
+        Location tail = RailPathSampler.sampleAtDistance(spanTarget.path(), headDist - spacing);
+        assertNotNull(head);
+        assertNotNull(tail);
+        assertEquals(12.5, (head.getX() + tail.getX()) * 0.5, 0.05, "兩輛車正中間應位於 12.5");
+        assertTrue(stop.containsRail(head), "車頭應留在金磚月台內，不應凸出至金磚外");
+        assertTrue(stop.containsRail(tail), "車尾應留在金磚月台內");
+
+        // 驗證發車時 alignPathStart 能從置中後的車頭位置 (13.2) 平順銜接回 departOnly 起點 (14.5)
+        List<Location> aligned = RailPathSampler.alignPathStart(departOnly, head, stop);
+        assertEquals(head.getX(), aligned.get(0).getX(), 0.05, "發車起點應銜接至實際車頭位置");
+    }
+
     private static final class TestRailWorld {
         final Map<String, Material> types = new HashMap<>();
         final Map<String, Rail.Shape> shapes = new HashMap<>();
