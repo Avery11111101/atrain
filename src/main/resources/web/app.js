@@ -32,8 +32,15 @@
 
   // --- 分頁切換 ---
   function switchTab(name) {
-    tabBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    tabBtns.forEach(b => {
+      const active = b.dataset.tab === name;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
     tabPanels.forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+    if (name === 'map' && mapViewer) {
+      mapViewer.fitView();
+    }
   }
 
   tabBtns.forEach(btn => {
@@ -70,6 +77,7 @@
     renderStopEditor();
     renderLineEditor();
     renderSettingsEditor();
+    if (mapViewer) mapViewer.updateData(state.baseData);
   }
 
   function updateDirtyUi() {
@@ -307,9 +315,30 @@
     cbWrap.appendChild(cbSel);
     addFormRow(signTable, '中央方塊顯示', cbWrap);
 
+    function resolveStopLineForDir(stop, dir) {
+      const preferredId = dir === 'return' ? stop.returnLineId : stop.displayLineId;
+      const lines = Object.values(state.draftLines);
+      if (preferredId) {
+        const hit = lines.find(l => l.id === preferredId);
+        if (hit) return hit;
+      }
+      if (Array.isArray(stop.lineIds)) {
+        for (const lid of stop.lineIds) {
+          const hit = lines.find(l => l.id === lid);
+          if (hit) return hit;
+        }
+      }
+      return lines.find(l => Array.isArray(l.stopIds) && l.stopIds.includes(stop.id)) || null;
+    }
+
+    const effectiveLine = resolveStopLineForDir(stop, state.previewDir);
+    const effectiveLineHex = (effectiveLine && effectiveLine.hexColor && /^#[0-9a-fA-F]{6}$/.test(effectiveLine.hexColor))
+      ? effectiveLine.hexColor.toUpperCase()
+      : '#09B579';
+
     // 看板顏色元件
     const colorFields = [
-      ['barColor', '路線箭頭條顏色', '#09B579'],
+      ['barColor', '路線箭頭條顏色', effectiveLineHex, effectiveLine ? `auto (${effectiveLineHex} · ${effectiveLine.displayName || effectiveLine.id})` : `auto (${effectiveLineHex})`],
       ['barTextColor', '路線條文字顏色', '#FFFFFF'],
       ['centerBlockColor', '中央方塊顏色', '#F8EC44'],
       ['platformBgColor', '月台標籤底色', '#A8A8A8'],
@@ -319,10 +348,10 @@
       ['bgColor', '看板背景色', '#FFFFFF'],
       ['borderColor', '看板外框顏色', '#000000']
     ];
-    colorFields.forEach(([key, label, defHex]) => {
+    colorFields.forEach(([key, label, defHex, customPh]) => {
       const wrap = el('div', { class: 'field-inline' });
       const picker = el('input', { type: 'color', value: profile[key] || defHex });
-      const textInp = el('input', { type: 'text', placeholder: `auto (${defHex})`, value: profile[key] || '' });
+      const textInp = el('input', { type: 'text', placeholder: customPh || `auto (${defHex})`, value: profile[key] || '' });
       const autoBtn = el('button', { type: 'button', class: 'btn-auto' }, 'auto');
       picker.addEventListener('input', () => {
         const hex = picker.value.toUpperCase();
@@ -397,7 +426,7 @@
       sel.addEventListener('change', () => {
         stop[key] = sel.value || null;
         markStopDirty(stop.id);
-        refreshSignPreview(stop);
+        renderStopEditor();
       });
       wrap.appendChild(sel);
       addFormRow(basicTable, label, wrap);
@@ -506,18 +535,35 @@
     refreshSignPreview(stop);
   }
 
+  function mergeProfileNonNull(target, source) {
+    if (!source) return target;
+    Object.entries(source).forEach(([k, v]) => {
+      if (v !== null && v !== undefined && v !== '') {
+        target[k] = v;
+      }
+    });
+    return target;
+  }
+
   let previewTimer = null;
   function refreshSignPreview(stop) {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(async () => {
       const box = document.getElementById('sign-preview-box');
       if (!box) return;
-      const mergedProfile = Object.assign({}, stop.signboard?.default || {}, state.previewDir === 'return' ? (stop.signboard?.return || {}) : (stop.signboard?.forward || {}));
-      if (state.signScope === 'default') {
-        Object.assign(mergedProfile, stop.signboard?.default || {});
-      } else if (state.signScope === state.previewDir) {
-        Object.assign(mergedProfile, stop.signboard?.[state.signScope] || {});
+      const mergedProfile = {};
+      mergeProfileNonNull(mergedProfile, stop.signboard?.default);
+      const dirKey = state.previewDir === 'return' ? 'return' : 'forward';
+      mergeProfileNonNull(mergedProfile, stop.signboard?.[dirKey]);
+      if (state.signScope === dirKey || state.signScope === 'default') {
+        mergeProfileNonNull(mergedProfile, stop.signboard?.[state.signScope]);
       }
+      const preferredLineId = dirKey === 'return' ? stop.returnLineId : stop.displayLineId;
+      const lines = Object.values(state.draftLines);
+      const effectiveLine = (preferredLineId && lines.find(l => l.id === preferredLineId))
+        || (Array.isArray(stop.lineIds) ? stop.lineIds.map(id => lines.find(l => l.id === id)).find(Boolean) : null)
+        || lines.find(l => Array.isArray(l.stopIds) && l.stopIds.includes(stop.id))
+        || null;
       try {
         const res = await fetch('/api/sign/preview.svg', {
           method: 'POST',
@@ -531,6 +577,7 @@
             infoNext: stop.infoNext,
             displayLineId: stop.displayLineId || '',
             returnLineId: stop.returnLineId || '',
+            lineColor: effectiveLine?.hexColor || '',
             profile: mergedProfile
           })
         });
@@ -600,7 +647,12 @@
       markLineDirty(line.id);
     });
     colorInp.addEventListener('input', () => {
-      line.color = colorInp.value;
+      const raw = colorInp.value.trim();
+      line.color = raw;
+      if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+        line.hexColor = raw.toUpperCase();
+        colorPicker.value = raw;
+      }
       markLineDirty(line.id);
     });
     colorWrap.append(colorPicker, colorInp);
@@ -733,140 +785,16 @@
     pane.appendChild(table);
   }
 
-  // --- 互動式路網圖 (保留既有行為) ---
-  const viewport = document.getElementById('viewport');
+  // --- 互動式路網圖 (委派至 map-viewer.js) ---
   const stage = document.getElementById('map-stage');
-  const detailPanel = document.getElementById('detail-panel');
-  const searchInput = document.getElementById('search-input');
-  const searchResults = document.getElementById('search-results');
-  let dragging = false, moved = false, startX = 0, startY = 0, selectedMapId = null;
-
-  function applyTransform() {
-    stage.style.transform = `translate(${state.mapTx}px, ${state.mapTy}px) scale(${state.mapScale})`;
-  }
-
-  function fitView() {
-    const vw = viewport.clientWidth || 1200;
-    const vh = viewport.clientHeight || 800;
-    state.mapScale = Math.max(0.35, Math.min(vw / 1200, vh / 800) * 0.96);
-    state.mapTx = (vw - 1200 * state.mapScale) / 2;
-    state.mapTy = (vh - 800 * state.mapScale) / 2;
-    applyTransform();
-  }
-
-  function zoomAt(factor, cx, cy) {
-    const next = Math.max(0.25, Math.min(8, state.mapScale * factor));
-    const ratio = next / state.mapScale;
-    state.mapTx = cx - (cx - state.mapTx) * ratio;
-    state.mapTy = cy - (cy - state.mapTy) * ratio;
-    state.mapScale = next;
-    applyTransform();
-  }
-
-  viewport.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const rect = viewport.getBoundingClientRect();
-    zoomAt(e.deltaY < 0 ? 1.15 : 0.87, e.clientX - rect.left, e.clientY - rect.top);
-  }, { passive: false });
-
-  viewport.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    dragging = true;
-    moved = false;
-    startX = e.clientX - state.mapTx;
-    startY = e.clientY - state.mapTy;
-    viewport.classList.add('dragging');
-  });
-  window.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const nx = e.clientX - startX;
-    const ny = e.clientY - startY;
-    if (Math.abs(nx - state.mapTx) > 3 || Math.abs(ny - state.mapTy) > 3) moved = true;
-    state.mapTx = nx;
-    state.mapTy = ny;
-    applyTransform();
-  });
-  window.addEventListener('pointerup', () => {
-    dragging = false;
-    viewport.classList.remove('dragging');
-  });
-
-  function showMapStation(node) {
-    if (!node) return;
-    document.querySelectorAll('.station.selected').forEach(n => n.classList.remove('selected'));
-    node.classList.add('selected');
-    selectedMapId = node.dataset.id || null;
-    document.getElementById('d-name').textContent = node.dataset.name || selectedMapId || '';
-    document.getElementById('d-id').textContent = 'ID: ' + (selectedMapId || '');
-    const linesWrap = document.getElementById('d-lines');
-    linesWrap.innerHTML = '';
-    const rawLines = (node.dataset.lines || '').trim();
-    if (!rawLines) {
-      linesWrap.appendChild(el('span', { class: 'pill' }, '尚未加入路線'));
-    } else {
-      rawLines.split(',').map(s => s.trim()).filter(Boolean).forEach(name => {
-        linesWrap.appendChild(el('span', { class: 'pill' }, name));
-      });
+  const mapViewer = window.createAtrainMapViewer({
+    onEditStop: (stopId) => {
+      state.selectedStopId = stopId;
+      switchTab('stops');
+      renderStopList();
+      renderStopEditor();
     }
-    document.getElementById('d-owner').textContent = node.dataset.owner || '系統公有';
-    document.getElementById('d-public').textContent = node.dataset.public === 'false' ? '私人車站（僅限白名單）' : '公開車站（所有玩家可搭乘）';
-    document.getElementById('d-fare').textContent = node.dataset.fare || '免費';
-    document.getElementById('d-coords').textContent = `${node.dataset.world || 'world'} (${node.dataset.coords || '-'})`;
-    detailPanel.classList.remove('hidden');
-  }
-
-  document.getElementById('goto-stop-editor').addEventListener('click', () => {
-    if (!selectedMapId) return;
-    state.selectedStopId = selectedMapId;
-    switchTab('stops');
-    renderStopList();
-    renderStopEditor();
   });
-
-  function bindMapStations() {
-    stage.querySelectorAll('.station').forEach(node => {
-      node.addEventListener('click', (e) => {
-        if (moved) return;
-        e.stopPropagation();
-        showMapStation(node);
-      });
-    });
-  }
-
-  searchInput.addEventListener('input', () => {
-    const q = searchInput.value.trim().toLowerCase();
-    searchResults.innerHTML = '';
-    if (!q) { searchResults.style.display = 'none'; return; }
-    const matches = Array.from(stage.querySelectorAll('.station')).filter(node => {
-      const hay = `${node.dataset.name || ''} ${node.dataset.id || ''} ${node.dataset.lines || ''}`.toLowerCase();
-      return hay.includes(q);
-    }).slice(0, 12);
-    if (!matches.length) { searchResults.style.display = 'none'; return; }
-    matches.forEach(node => {
-      const item = el('div', { class: 'search-item' });
-      item.append(el('span', null, node.dataset.name || node.dataset.id), el('span', { class: 'muted' }, node.dataset.lines || node.dataset.world || ''));
-      item.addEventListener('click', () => {
-        searchResults.style.display = 'none';
-        const ring = node.querySelector('.station-ring');
-        if (ring) {
-          const sx = parseFloat(ring.getAttribute('cx'));
-          const sy = parseFloat(ring.getAttribute('cy'));
-          state.mapScale = Math.max(state.mapScale, 1.8);
-          state.mapTx = viewport.clientWidth / 2 - sx * state.mapScale;
-          state.mapTy = viewport.clientHeight / 2 - sy * state.mapScale;
-          applyTransform();
-        }
-        showMapStation(node);
-      });
-      searchResults.appendChild(item);
-    });
-    searchResults.style.display = 'block';
-  });
-
-  document.getElementById('zoom-in').addEventListener('click', () => zoomAt(1.25, viewport.clientWidth / 2, viewport.clientHeight / 2));
-  document.getElementById('zoom-out').addEventListener('click', () => zoomAt(0.8, viewport.clientWidth / 2, viewport.clientHeight / 2));
-  document.getElementById('zoom-reset').addEventListener('click', fitView);
-  document.getElementById('close-panel').addEventListener('click', () => detailPanel.classList.add('hidden'));
 
   async function reloadMapSvg(forceVersion) {
     const res = await fetch('/map.svg', { cache: 'no-store' });
@@ -876,7 +804,7 @@
       state.version = forceVersion;
       verBadge.textContent = 'v' + state.version;
     }
-    bindMapStations();
+    mapViewer.bindMapStations();
   }
 
   document.getElementById('refresh-btn').addEventListener('click', async () => {
@@ -901,8 +829,6 @@
   }, 10000);
 
   // 初始化
-  fitView();
-  bindMapStations();
   loadEditorState();
   const params = new URLSearchParams(window.location.search);
   if (params.get('tab') === 'editor') {

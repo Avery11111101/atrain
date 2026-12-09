@@ -370,6 +370,11 @@ public class WebMapServer {
                     return l;
                 }
             }
+            for (Line l : lines) {
+                if (preferredId.equals(l.getId())) {
+                    return l;
+                }
+            }
         }
         for (Line l : lines) {
             if (l.getStopIds() != null && l.getStopIds().contains(stop.getId())) {
@@ -434,6 +439,9 @@ public class WebMapServer {
         } else if ("/assets/app.js".equals(path)) {
             contentType = "application/javascript; charset=utf-8";
             resourcePath = "/web/app.js";
+        } else if ("/assets/map-viewer.js".equals(path)) {
+            contentType = "application/javascript; charset=utf-8";
+            resourcePath = "/web/map-viewer.js";
         } else {
             sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
             return;
@@ -550,6 +558,14 @@ public class WebMapServer {
             }
             String explicitLineId = req.get("lineId") instanceof String lid ? lid : null;
             Line targetLine = resolveSignboardLine(previewStop, snapshot.lines(), mode, explicitLineId);
+            if (req.get("lineColor") instanceof String lc && !lc.isBlank()) {
+                if (targetLine != null) {
+                    targetLine = copyLine(targetLine);
+                } else {
+                    targetLine = new Line("preview", "預覽路線");
+                }
+                targetLine.setColor(lc);
+            }
 
             com.avery.atrain.model.SignboardSettings.SignboardProfile previewProfile = null;
             if (req.get("profile") instanceof Map<?, ?> rawProfile) {

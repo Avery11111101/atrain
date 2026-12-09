@@ -9,11 +9,11 @@
 <body>
   <header class="topbar">
     <div class="brand">__ATRAIN_TITLE__</div>
-    <nav class="nav-tabs" role="tablist">
-      <button type="button" class="tab-btn active" data-tab="map">路網圖</button>
-      <button type="button" class="tab-btn" data-tab="stops">站點與看板編輯</button>
-      <button type="button" class="tab-btn" data-tab="lines">路線與速度編輯</button>
-      <button type="button" class="tab-btn" data-tab="settings">系統設定</button>
+    <nav class="nav-tabs" role="tablist" aria-label="主要功能分頁">
+      <button type="button" role="tab" aria-selected="true" class="tab-btn active" data-tab="map">路網圖</button>
+      <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="stops">站點與看板編輯</button>
+      <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="lines">路線與速度編輯</button>
+      <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="settings">系統設定</button>
     </nav>
     <div class="topbar-right">
       <span id="dirty-badge" class="badge">0 項變更</span>
@@ -37,14 +37,20 @@
 
   <!-- 分頁 1：互動式路網圖 -->
   <section id="tab-map" class="tab-panel active">
-    <div class="map-toolbar">
+    <div class="map-toolbar" role="toolbar" aria-label="路網圖操作工具列">
       <div class="search-box">
-        <input id="search-input" type="search" placeholder="搜尋站點名稱、ID 或路線..." autocomplete="off">
+        <input id="search-input" type="search" aria-label="搜尋站點名稱、ID 或路線" placeholder="搜尋站點名稱、ID 或路線..." autocomplete="off">
         <div id="search-results" class="search-results"></div>
       </div>
+      <div id="active-line-chip" class="active-line-chip hidden">
+        <span id="active-line-name"></span>
+        <button id="clear-line-filter" type="button" class="chip-clear" aria-label="清除路線篩選">✕ 顯示全部</button>
+      </div>
       <div class="toolbar-btns">
-        <button id="zoom-in" type="button">＋ 放大</button>
-        <button id="zoom-out" type="button">－ 縮小</button>
+        <span id="zoom-badge" class="badge" aria-live="polite">100%</span>
+        <button id="toggle-legend-btn" type="button" aria-expanded="true">隱藏圖例</button>
+        <button id="zoom-in" type="button" aria-label="放大地圖">＋ 放大</button>
+        <button id="zoom-out" type="button" aria-label="縮小地圖">－ 縮小</button>
         <button id="zoom-reset" type="button">重設視角</button>
         <button id="refresh-btn" type="button">重新整理</button>
       </div>
@@ -52,22 +58,52 @@
     <div class="map-body">
       <div id="viewport">
         <div id="map-stage">__ATRAIN_SVG__</div>
-        <div class="hint">滾輪縮放・拖曳平移・點擊車站檢視詳情</div>
+
+        <!-- 互動式浮動路線圖例 -->
+        <aside id="map-legend-overlay" class="map-legend-overlay" aria-label="互動式路線圖例">
+          <div class="legend-head">
+            <span class="legend-title">路線圖例</span>
+            <span id="legend-stats" class="muted">載入中…</span>
+          </div>
+          <div id="legend-line-list" class="legend-line-list"></div>
+          <div class="legend-symbols">
+            <span class="sym-item"><i class="sym-dot sym-transfer"></i>轉乘站</span>
+            <span class="sym-item"><i class="sym-dot sym-normal"></i>一般站</span>
+            <span class="sym-item"><i class="sym-badge sym-private">P</i>私人</span>
+            <span class="sym-item"><i class="sym-badge sym-paid">$</i>收費</span>
+          </div>
+        </aside>
+
+        <!-- 車站懸停 / 聚焦即時 Tooltip -->
+        <div id="map-tooltip" role="tooltip" class="map-tooltip hidden"></div>
+
+        <div class="hint">滾輪 / 雙指縮放・拖曳平移・雙擊放大・點擊路線篩選</div>
       </div>
-      <aside id="detail-panel" class="hidden">
+      <aside id="detail-panel" class="hidden" aria-label="車站詳細資訊">
         <div class="aside-head">
           <div>
             <div id="d-name" class="station-title"></div>
             <div id="d-id" class="station-id"></div>
           </div>
-          <button id="close-panel" type="button">✕</button>
+          <button id="close-panel" type="button" aria-label="關閉車站詳情">✕</button>
         </div>
         <div class="prop-list">
-          <div class="prop-row"><span class="prop-k">所屬路線</span><div id="d-lines" class="pills"></div></div>
+          <div class="prop-row"><span class="prop-k">所屬路線（點擊可篩選高亮）</span><div id="d-lines" class="pills"></div></div>
+          <div class="prop-row"><span class="prop-k">沿線相鄰站點導覽</span><div id="d-neighbors" class="neighbor-nav"></div></div>
           <div class="prop-row"><span class="prop-k">擁有者</span><span id="d-owner"></span></div>
           <div class="prop-row"><span class="prop-k">存取權限</span><span id="d-public"></span></div>
           <div class="prop-row"><span class="prop-k">票價設定</span><span id="d-fare"></span></div>
           <div class="prop-row"><span class="prop-k">世界與座標</span><span id="d-coords"></span></div>
+          <div class="prop-row">
+            <div class="detail-sign-head">
+              <span class="prop-k">車站看板即時預覽</span>
+              <div class="seg-group">
+                <button type="button" class="seg-btn d-sign-dir-btn active" data-dir="forward">去程</button>
+                <button type="button" class="seg-btn d-sign-dir-btn" data-dir="return">回程</button>
+              </div>
+            </div>
+            <div id="d-sign-preview" class="detail-sign-preview"></div>
+          </div>
         </div>
         <button id="goto-stop-editor" type="button" class="btn-primary">在編輯器中編輯此站</button>
       </aside>
@@ -109,6 +145,7 @@
     <div id="settings-editor-pane" class="editor-pane single-pane"></div>
   </section>
 
+  <script src="/assets/map-viewer.js"></script>
   <script src="/assets/app.js"></script>
 </body>
 </html>

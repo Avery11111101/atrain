@@ -154,7 +154,7 @@ public class SvgMapGenerator {
         appendDefsAndBackground(svg);
         appendGridAndScaleBar(svg, transform);
         appendRoutesLayer(svg, segments);
-        appendStationsLayer(svg, validNodes, stationLinesMap, transform);
+        appendStationsLayer(svg, validNodes, stationLinesMap, segments, transform);
         appendLegendPanel(svg, safeTitle, validLines, nodeById.size(), generatedAt);
         svg.append("</svg>\n");
         return svg.toString();
@@ -480,7 +480,8 @@ public class SvgMapGenerator {
             String d = buildSvgPathData(seg.points());
             String color = seg.colorHex();
             // 柔和外發光底線
-            svg.append("    <path d=\"").append(d).append("\" fill=\"none\" stroke=\"").append(color)
+            svg.append("    <path class=\"route-glow\" data-line-id=\"").append(escapeXml(seg.line().getId()))
+               .append("\" d=\"").append(d).append("\" fill=\"none\" stroke=\"").append(color)
                .append("\" stroke-opacity=\"0.22\" stroke-width=\"9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n");
             // 主路線
             svg.append("    <path class=\"route-segment\" data-line-id=\"").append(escapeXml(seg.line().getId()))
@@ -504,13 +505,22 @@ public class SvgMapGenerator {
             StringBuilder svg,
             List<StationNode> nodes,
             Map<String, List<Line>> stationLinesMap,
+            List<SegmentRenderData> segments,
             ViewportTransform transform
     ) {
-        svg.append("  <g id=\"stations-layer\">\n");
+        // 先計算所有車站螢幕座標，用於標籤避讓碰撞檢測
+        List<Point2D> stationCoords = new ArrayList<>(nodes.size());
         for (StationNode node : nodes) {
+            stationCoords.add(new Point2D(transform.toScreenX(node.x()), transform.toScreenY(node.z())));
+        }
+        List<LabelBox> placedLabels = new ArrayList<>(nodes.size());
+
+        svg.append("  <g id=\"stations-layer\">\n");
+        for (int idx = 0; idx < nodes.size(); idx++) {
+            StationNode node = nodes.get(idx);
             Stop stop = node.stop();
-            double sx = transform.toScreenX(node.x());
-            double sy = transform.toScreenY(node.z());
+            double sx = stationCoords.get(idx).x();
+            double sy = stationCoords.get(idx).y();
 
             List<Line> stopLines = stationLinesMap.getOrDefault(stop.getId(), Collections.emptyList());
             boolean isTransfer = stopLines.size() > 1;
@@ -522,9 +532,12 @@ public class SvgMapGenerator {
             String ownerStr = stripColorCodes(stop.getOwnerName());
             String fareStr = formatFare(stop);
             String linesStr = joinLineNames(stopLines);
+            String lineIdsStr = joinLineIds(stopLines);
             String primaryColor = stopLines.isEmpty() ? "#38bdf8" : toHexColor(stopLines.get(0).getColor());
+            String ariaLabel = cleanName + (linesStr.isEmpty() ? "" : "，所屬路線：" + linesStr) + "，票價：" + fareStr;
 
-            svg.append("    <g class=\"station\" style=\"cursor:pointer\" data-id=\"").append(escapeXml(stop.getId()))
+            svg.append("    <g class=\"station\" tabindex=\"0\" role=\"button\" aria-label=\"").append(escapeXml(ariaLabel))
+               .append("\" style=\"cursor:pointer\" data-id=\"").append(escapeXml(stop.getId()))
                .append("\" data-name=\"").append(escapeXml(cleanName))
                .append("\" data-world=\"").append(escapeXml(node.world()))
                .append("\" data-coords=\"").append(escapeXml(coordsStr))
@@ -532,6 +545,10 @@ public class SvgMapGenerator {
                .append("\" data-public=\"").append(stop.isPublicAccess())
                .append("\" data-fare=\"").append(escapeXml(fareStr))
                .append("\" data-lines=\"").append(escapeXml(linesStr))
+               .append("\" data-line-ids=\"").append(escapeXml(lineIdsStr))
+               .append("\" data-transfer=\"").append(isTransfer)
+               .append("\" data-x=\"").append(fmt(sx))
+               .append("\" data-y=\"").append(fmt(sy))
                .append("\">\n");
 
             if (isTransfer) {
@@ -562,15 +579,182 @@ public class SvgMapGenerator {
                    .append("\" text-anchor=\"middle\" fill=\"#0f172a\" font-size=\"7\" font-weight=\"700\">$</text>\n");
             }
 
-            double labelY = sy < MAP_TOP + 22.0 ? sy + 21.0 : sy - 14.0;
-            svg.append("      <text x=\"").append(fmt(sx)).append("\" y=\"").append(fmt(labelY))
-               .append("\" text-anchor=\"middle\" fill=\"#f1f5f9\" font-size=\"12\" font-weight=\"600\"")
+            LabelPlacement placement = chooseBestLabelPlacement(
+                    sx, sy, isTransfer, cleanName, idx, stationCoords, placedLabels, segments
+            );
+            placedLabels.add(placement.box());
+
+            if (placement.needsLeader()) {
+                double cx = (placement.box().x1() + placement.box().x2()) * 0.5;
+                double cy = (placement.box().y1() + placement.box().y2()) * 0.5;
+                svg.append("      <line class=\"station-leader\" x1=\"").append(fmt(sx)).append("\" y1=\"").append(fmt(sy))
+                   .append("\" x2=\"").append(fmt(cx)).append("\" y2=\"").append(fmt(cy))
+                   .append("\" stroke=\"#64748b\" stroke-width=\"1\" stroke-dasharray=\"2 2\" opacity=\"0.75\"/>\n");
+            }
+
+            svg.append("      <rect class=\"station-label-bg\" x=\"").append(fmt(placement.box().x1()))
+               .append("\" y=\"").append(fmt(placement.box().y1()))
+               .append("\" width=\"").append(fmt(placement.box().width()))
+               .append("\" height=\"").append(fmt(placement.box().height()))
+               .append("\" rx=\"3.5\" fill=\"#0f172a\" fill-opacity=\"0.75\"/>\n")
+               .append("      <text class=\"station-label\" x=\"").append(fmt(placement.textX())).append("\" y=\"").append(fmt(placement.textY()))
+               .append("\" text-anchor=\"").append(placement.anchor()).append("\" fill=\"#f1f5f9\" font-size=\"12\" font-weight=\"600\"")
                .append(" style=\"paint-order: stroke; stroke: #0f172a; stroke-width: 4px; stroke-linejoin: round;\">")
                .append(escapeXml(cleanName))
                .append("</text>\n")
                .append("    </g>\n");
         }
         svg.append("  </g>\n");
+    }
+
+    private static LabelPlacement chooseBestLabelPlacement(
+            double sx,
+            double sy,
+            boolean isTransfer,
+            String cleanName,
+            int selfIndex,
+            List<Point2D> stationCoords,
+            List<LabelBox> placedLabels,
+            List<SegmentRenderData> segments
+    ) {
+        double textW = estimateLabelWidth(cleanName);
+        double boxH = 16.0;
+        double padX = 4.0;
+        double baseR = isTransfer ? 14.0 : 11.0;
+
+        // 候選方位：(dxOffset, dyBaseline, textAnchor, basePenalty, needsLeader)
+        double[][] candidates = new double[][]{
+                {0, -(baseR + 5), 0, 0.0, 0},
+                {0, baseR + 13, 0, 2.0, 0},
+                {baseR + 4, -6, 1, 5.0, 0},
+                {baseR + 4, 12, 1, 6.0, 0},
+                {-(baseR + 4), -6, -1, 7.0, 0},
+                {-(baseR + 4), 12, -1, 8.0, 0},
+                {baseR + 5, 4, 1, 10.0, 0},
+                {-(baseR + 5), 4, -1, 11.0, 0},
+                // 外圈備選位置（密集車站時自動推開並加導引線）
+                {0, -(baseR + 25), 0, 24.0, 1},
+                {0, baseR + 33, 0, 25.0, 1},
+                {baseR + 20, -20, 1, 28.0, 1},
+                {baseR + 20, 26, 1, 29.0, 1},
+                {-(baseR + 20), -20, -1, 30.0, 1},
+                {-(baseR + 20), 26, -1, 31.0, 1}
+        };
+
+        LabelPlacement best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+
+        for (double[] c : candidates) {
+            double tx = sx + c[0];
+            double ty = sy + c[1];
+            int anchorCode = (int) c[2];
+            String anchor = anchorCode == 0 ? "middle" : (anchorCode > 0 ? "start" : "end");
+
+            double bx1;
+            if (anchorCode == 0) {
+                bx1 = tx - textW * 0.5 - padX;
+            } else if (anchorCode > 0) {
+                bx1 = tx - padX;
+            } else {
+                bx1 = tx - textW - padX;
+            }
+            double bx2 = bx1 + textW + padX * 2.0;
+            double by1 = ty - 12.5;
+            double by2 = by1 + boxH;
+            LabelBox box = new LabelBox(bx1, by1, bx2, by2);
+
+            double score = c[3];
+
+            // 1. 檢查是否超出地圖繪製區
+            if (bx1 < MAP_LEFT - 12) score += (MAP_LEFT - 12 - bx1) * 60.0;
+            if (bx2 > MAP_RIGHT + 12) score += (bx2 - (MAP_RIGHT + 12)) * 60.0;
+            if (by1 < MAP_TOP - 14) score += (MAP_TOP - 14 - by1) * 60.0;
+            if (by2 > MAP_BOTTOM + 14) score += (by2 - (MAP_BOTTOM + 14)) * 60.0;
+
+            // 2. 檢查與已放置標籤矩形的重疊面積
+            for (LabelBox other : placedLabels) {
+                double area = box.overlapArea(other);
+                if (area > 0) {
+                    score += 500.0 + area * 12.0;
+                }
+            }
+
+            // 3. 檢查與其他車站圓圈的碰撞
+            for (int j = 0; j < stationCoords.size(); j++) {
+                if (j == selfIndex) continue;
+                Point2D sc = stationCoords.get(j);
+                LabelBox nodeBox = new LabelBox(sc.x() - 12.0, sc.y() - 12.0, sc.x() + 12.0, sc.y() + 12.0);
+                double area = box.overlapArea(nodeBox);
+                if (area > 0) {
+                    score += 200.0 + area * 8.0;
+                }
+            }
+
+            // 4. 檢查與路線線段碰撞
+            if (segments != null) {
+                for (SegmentRenderData seg : segments) {
+                    List<Point2D> pts = seg.points();
+                    for (int k = 0; k < pts.size() - 1; k++) {
+                        if (segmentIntersectsBox(pts.get(k), pts.get(k + 1), box)) {
+                            score += 90.0;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (score < bestScore) {
+                bestScore = score;
+                best = new LabelPlacement(tx, ty, anchor, box, c[4] > 0.5);
+            }
+        }
+
+        if (best != null) {
+            return best;
+        }
+        double fallbackY = sy < MAP_TOP + 22.0 ? sy + 21.0 : sy - 14.0;
+        LabelBox fbBox = new LabelBox(sx - textW * 0.5 - padX, fallbackY - 12.5, sx + textW * 0.5 + padX, fallbackY + 3.5);
+        return new LabelPlacement(sx, fallbackY, "middle", fbBox, false);
+    }
+
+    private static double estimateLabelWidth(String text) {
+        if (text == null || text.isEmpty()) return 20.0;
+        double w = 0.0;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            w += (ch > 0x7F) ? 12.2 : 6.8;
+        }
+        return Math.max(20.0, w);
+    }
+
+    private static boolean segmentIntersectsBox(Point2D a, Point2D b, LabelBox box) {
+        double minX = Math.min(a.x(), b.x());
+        double maxX = Math.max(a.x(), b.x());
+        double minY = Math.min(a.y(), b.y());
+        double maxY = Math.max(a.y(), b.y());
+        if (maxX < box.x1() || minX > box.x2() || maxY < box.y1() || minY > box.y2()) {
+            return false;
+        }
+        // 取線段上的幾個採樣點檢查是否落入矩形內
+        for (int s = 0; s <= 4; s++) {
+            double t = s * 0.25;
+            double px = a.x() + (b.x() - a.x()) * t;
+            double py = a.y() + (b.y() - a.y()) * t;
+            if (px >= box.x1() && px <= box.x2() && py >= box.y1() && py <= box.y2()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String joinLineIds(List<Line> stopLines) {
+        if (stopLines == null || stopLines.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < stopLines.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(stopLines.get(i).getId());
+        }
+        return sb.toString();
     }
 
     private static void appendLegendPanel(
@@ -723,6 +907,18 @@ public class SvgMapGenerator {
     private record Bounds(double minX, double maxX, double minZ, double maxZ) {}
 
     private record Point2D(double x, double y) {}
+
+    private record LabelBox(double x1, double y1, double x2, double y2) {
+        double width() { return x2 - x1; }
+        double height() { return y2 - y1; }
+        double overlapArea(LabelBox other) {
+            double ox = Math.max(0.0, Math.min(x2, other.x2) - Math.max(x1, other.x1));
+            double oy = Math.max(0.0, Math.min(y2, other.y2) - Math.max(y1, other.y1));
+            return ox * oy;
+        }
+    }
+
+    private record LabelPlacement(double textX, double textY, String anchor, LabelBox box, boolean needsLeader) {}
 
     private record RawSegment(Line line, StationNode from, StationNode to, String corridorKey, int indexInCorridor) {}
 

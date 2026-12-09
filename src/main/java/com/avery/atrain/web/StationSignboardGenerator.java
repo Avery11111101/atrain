@@ -330,9 +330,7 @@ public class StationSignboardGenerator {
                 ? stripColorCodes(line.getDisplayName())
                 : "未指定路線";
 
-        String lineColorHex = profile.getBarColor() != null
-                ? profile.getBarColor()
-                : resolveLineColorHex(line);
+        String lineColorHex = orDefault(profile.getBarColor(), resolveLineColorHex(line));
 
         SignboardStyle style = new SignboardStyle(
                 arrowDir,
