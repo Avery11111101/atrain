@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>__ATRAIN_TITLE__</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">__ATRAIN_TITLE__</div>
+    <nav class="nav-tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="map">路網圖</button>
+      <button type="button" class="tab-btn" data-tab="stops">站點與看板編輯</button>
+      <button type="button" class="tab-btn" data-tab="lines">路線與速度編輯</button>
+      <button type="button" class="tab-btn" data-tab="settings">系統設定</button>
+    </nav>
+    <div class="topbar-right">
+      <span id="dirty-badge" class="badge">0 項變更</span>
+      <button id="discard-btn" type="button" class="btn-ghost" disabled>捨棄變更</button>
+      <button id="save-session-btn" type="button" class="btn-primary" disabled>產生套用指令</button>
+      <span id="ver-badge" class="badge">v__ATRAIN_VERSION__</span>
+    </div>
+  </header>
+
+  <div id="apply-banner" class="apply-banner hidden" role="status">
+    <div class="apply-info">
+      <strong>請在遊戲內以管理員身分或於伺服器終端機貼上指令：</strong>
+      <code id="apply-cmd">/tr apply ...</code>
+      <span id="apply-meta" class="muted"></span>
+    </div>
+    <div class="apply-actions">
+      <button id="copy-cmd-btn" type="button" class="btn-primary">複製指令</button>
+      <button id="close-banner-btn" type="button" class="btn-ghost">關閉</button>
+    </div>
+  </div>
+
+  <!-- 分頁 1：互動式路網圖 -->
+  <section id="tab-map" class="tab-panel active">
+    <div class="map-toolbar">
+      <div class="search-box">
+        <input id="search-input" type="search" placeholder="搜尋站點名稱、ID 或路線..." autocomplete="off">
+        <div id="search-results" class="search-results"></div>
+      </div>
+      <div class="toolbar-btns">
+        <button id="zoom-in" type="button">＋ 放大</button>
+        <button id="zoom-out" type="button">－ 縮小</button>
+        <button id="zoom-reset" type="button">重設視角</button>
+        <button id="refresh-btn" type="button">重新整理</button>
+      </div>
+    </div>
+    <div class="map-body">
+      <div id="viewport">
+        <div id="map-stage">__ATRAIN_SVG__</div>
+        <div class="hint">滾輪縮放・拖曳平移・點擊車站檢視詳情</div>
+      </div>
+      <aside id="detail-panel" class="hidden">
+        <div class="aside-head">
+          <div>
+            <div id="d-name" class="station-title"></div>
+            <div id="d-id" class="station-id"></div>
+          </div>
+          <button id="close-panel" type="button">✕</button>
+        </div>
+        <div class="prop-list">
+          <div class="prop-row"><span class="prop-k">所屬路線</span><div id="d-lines" class="pills"></div></div>
+          <div class="prop-row"><span class="prop-k">擁有者</span><span id="d-owner"></span></div>
+          <div class="prop-row"><span class="prop-k">存取權限</span><span id="d-public"></span></div>
+          <div class="prop-row"><span class="prop-k">票價設定</span><span id="d-fare"></span></div>
+          <div class="prop-row"><span class="prop-k">世界與座標</span><span id="d-coords"></span></div>
+        </div>
+        <button id="goto-stop-editor" type="button" class="btn-primary">在編輯器中編輯此站</button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 分頁 2：站點與看板編輯器 -->
+  <section id="tab-stops" class="tab-panel">
+    <div class="split-layout">
+      <aside class="sidebar-list">
+        <div class="sidebar-search">
+          <input id="stop-filter" type="search" placeholder="篩選站點名稱或 ID...">
+        </div>
+        <ul id="stop-list" class="entity-list"></ul>
+      </aside>
+      <div id="stop-editor-pane" class="editor-pane">
+        <div class="empty-state">請從左側選擇一個站點進行編輯。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 分頁 3：路線與速度編輯器 -->
+  <section id="tab-lines" class="tab-panel">
+    <div class="split-layout">
+      <aside class="sidebar-list">
+        <div class="sidebar-search">
+          <input id="line-filter" type="search" placeholder="篩選路線名稱或 ID...">
+        </div>
+        <ul id="line-list" class="entity-list"></ul>
+      </aside>
+      <div id="line-editor-pane" class="editor-pane">
+        <div class="empty-state">請從左側選擇一條路線進行編輯。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 分頁 4：全域系統設定 -->
+  <section id="tab-settings" class="tab-panel">
+    <div id="settings-editor-pane" class="editor-pane single-pane"></div>
+  </section>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

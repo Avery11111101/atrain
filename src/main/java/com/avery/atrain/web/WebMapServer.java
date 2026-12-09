@@ -44,10 +44,12 @@ public class WebMapServer {
     private static final String DEFAULT_TITLE = "ATrain 鐵路路網圖";
     private static final int MAX_CONCURRENT_REQUESTS = 16;
     private static final int MAX_REQUEST_DRAIN_BYTES = 8192;
+    private static final int MAX_POST_BODY_BYTES = 1_048_576;
 
     private final AtrainPlugin plugin;
     private final SvgMapGenerator svgGenerator;
     private final StationSignboardGenerator signboardGenerator;
+    private final WebEditorManager fallbackEditorManager;
     private final AtomicLong version = new AtomicLong(1L);
     private final Object lifecycleLock = new Object();
     private final Object cacheLock = new Object();
@@ -66,6 +68,7 @@ public class WebMapServer {
         this.plugin = plugin;
         this.svgGenerator = new SvgMapGenerator(plugin);
         this.signboardGenerator = new StationSignboardGenerator(plugin);
+        this.fallbackEditorManager = new WebEditorManager(plugin);
     }
 
     /**
@@ -89,11 +92,15 @@ public class WebMapServer {
                 ExecutorService vExecutor = Executors.newVirtualThreadPerTaskExecutor();
                 httpServer.setExecutor(vExecutor);
 
-                httpServer.createContext("/", ex -> dispatch(ex, this::handleIndex));
-                httpServer.createContext("/map.svg", ex -> dispatch(ex, this::handleMapSvg));
-                httpServer.createContext("/sign/", ex -> dispatch(ex, this::handleSignEndpoint));
-                httpServer.createContext("/api/stations", ex -> dispatch(ex, this::handleApiStations));
-                httpServer.createContext("/api/version", ex -> dispatch(ex, this::handleApiVersion));
+                httpServer.createContext("/", ex -> dispatch(ex, this::handleIndex, false));
+                httpServer.createContext("/assets/", ex -> dispatch(ex, this::handleAssets, false));
+                httpServer.createContext("/map.svg", ex -> dispatch(ex, this::handleMapSvg, false));
+                httpServer.createContext("/sign/", ex -> dispatch(ex, this::handleSignEndpoint, false));
+                httpServer.createContext("/api/stations", ex -> dispatch(ex, this::handleApiStations, false));
+                httpServer.createContext("/api/version", ex -> dispatch(ex, this::handleApiVersion, false));
+                httpServer.createContext("/api/editor/state", ex -> dispatch(ex, this::handleApiEditorState, false));
+                httpServer.createContext("/api/editor/session", ex -> dispatch(ex, this::handleApiEditorSession, true));
+                httpServer.createContext("/api/sign/preview.svg", ex -> dispatch(ex, this::handleApiSignPreview, true));
 
                 httpServer.start();
                 this.server = httpServer;
@@ -193,10 +200,12 @@ public class WebMapServer {
         void handle(HttpExchange exchange) throws IOException;
     }
 
-    private void dispatch(HttpExchange exchange, ExchangeHandler handler) throws IOException {
+    private void dispatch(HttpExchange exchange, ExchangeHandler handler, boolean keepRequestBody) throws IOException {
         boolean acquired = false;
         try {
-            drainAndCloseRequestBody(exchange);
+            if (!keepRequestBody) {
+                drainAndCloseRequestBody(exchange);
+            }
             try {
                 acquired = requestSemaphore.tryAcquire(2, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
@@ -411,6 +420,185 @@ public class WebMapServer {
         sendText(exchange, 200, "application/json; charset=utf-8", "{\"version\":" + version.get() + "}");
     }
 
+    private void handleAssets(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendText(exchange, 405, "text/plain; charset=utf-8", "405 Method Not Allowed");
+            return;
+        }
+        String path = requestPath(exchange);
+        String contentType;
+        String resourcePath;
+        if ("/assets/app.css".equals(path)) {
+            contentType = "text/css; charset=utf-8";
+            resourcePath = "/web/app.css";
+        } else if ("/assets/app.js".equals(path)) {
+            contentType = "application/javascript; charset=utf-8";
+            resourcePath = "/web/app.js";
+        } else {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
+            return;
+        }
+        String body = readClasspathText(resourcePath);
+        if (body == null) {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Resource Not Found");
+            return;
+        }
+        sendText(exchange, 200, contentType, body);
+    }
+
+    private void handleApiEditorState(HttpExchange exchange) throws IOException {
+        if (!"/api/editor/state".equals(requestPath(exchange))) {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
+            return;
+        }
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendText(exchange, 405, "text/plain; charset=utf-8", "405 Method Not Allowed");
+            return;
+        }
+        MapSnapshot snapshot = obtainCurrentSnapshot();
+        String json = EditorJsonSerializer.serializeState(snapshot, mapTitle, plugin);
+        sendText(exchange, 200, "application/json; charset=utf-8", json);
+    }
+
+    private void handleApiEditorSession(HttpExchange exchange) throws IOException {
+        if (!"/api/editor/session".equals(requestPath(exchange))) {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
+            return;
+        }
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendText(exchange, 405, "text/plain; charset=utf-8", "405 Method Not Allowed");
+            return;
+        }
+        String body = readRequestBody(exchange);
+        if (body == null) {
+            sendText(exchange, 413, "application/json; charset=utf-8", "{\"error\":\"請求內容過大\"}");
+            return;
+        }
+        try {
+            Map<String, Object> payload = SimpleJsonParser.parseObject(body);
+            WebEditorManager mgr = getEditorManager();
+            WebEditorManager.PendingSession session = mgr.createSession(payload);
+            long expiresSec = Math.max(1L, (session.expiresAtMillis() - session.createdAtMillis()) / 1000L);
+            String command = "/tr apply " + session.token();
+            String resp = "{\"token\":" + jsonStr(session.token())
+                    + ",\"command\":" + jsonStr(command)
+                    + ",\"expiresInSeconds\":" + expiresSec + "}";
+            sendText(exchange, 200, "application/json; charset=utf-8", resp);
+        } catch (IllegalArgumentException e) {
+            sendText(exchange, 400, "application/json; charset=utf-8", "{\"error\":" + jsonStr(e.getMessage()) + "}");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void handleApiSignPreview(HttpExchange exchange) throws IOException {
+        if (!"/api/sign/preview.svg".equals(requestPath(exchange))) {
+            sendText(exchange, 404, "text/plain; charset=utf-8", "404 Not Found");
+            return;
+        }
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendText(exchange, 405, "text/plain; charset=utf-8", "405 Method Not Allowed");
+            return;
+        }
+        String body = readRequestBody(exchange);
+        if (body == null) {
+            sendText(exchange, 413, "text/plain; charset=utf-8", "413 Payload Too Large");
+            return;
+        }
+        try {
+            Map<String, Object> req = SimpleJsonParser.parseObject(body);
+            String stopId = req.get("stopId") != null ? String.valueOf(req.get("stopId")) : null;
+            if (stopId == null || stopId.isBlank()) {
+                sendText(exchange, 400, "text/plain; charset=utf-8", "Missing stopId");
+                return;
+            }
+            MapSnapshot snapshot = obtainCurrentSnapshot();
+            Map<String, Stop> stopMap = new HashMap<>();
+            for (StationNode node : snapshot.nodes()) {
+                stopMap.put(node.stop().getId(), node.stop());
+            }
+            Stop stop = stopMap.get(stopId);
+            if (stop == null) {
+                sendText(exchange, 404, "text/plain; charset=utf-8", "404 Station Not Found");
+                return;
+            }
+
+            // 允許預覽未存檔的站名 / 英文名 / 相鄰站名 / 路線覆寫
+            Stop previewStop = copyStop(stop);
+            if (req.get("displayName") instanceof String dn && !dn.isBlank()) {
+                previewStop.setDisplayName(dn);
+            }
+            if (req.get("englishName") instanceof String en) {
+                previewStop.setEnglishName(en);
+            }
+            if (req.get("infoPrev") instanceof String ip) {
+                previewStop.setInfoPrev(ip);
+            }
+            if (req.get("infoNext") instanceof String in) {
+                previewStop.setInfoNext(in);
+            }
+            if (req.get("displayLineId") instanceof String dl) {
+                previewStop.setDisplayLineId(dl.isBlank() ? null : dl);
+            }
+            if (req.get("returnLineId") instanceof String rl) {
+                previewStop.setReturnLineId(rl.isBlank() ? null : rl);
+            }
+
+            String rawDir = req.get("dir") != null ? String.valueOf(req.get("dir")) : "forward";
+            com.avery.atrain.sign.SignDirectionMode mode = com.avery.atrain.sign.SignDirectionMode.fromString(rawDir);
+            if (mode == com.avery.atrain.sign.SignDirectionMode.AUTO) {
+                mode = com.avery.atrain.sign.SignDirectionMode.FORWARD;
+            }
+            String explicitLineId = req.get("lineId") instanceof String lid ? lid : null;
+            Line targetLine = resolveSignboardLine(previewStop, snapshot.lines(), mode, explicitLineId);
+
+            com.avery.atrain.model.SignboardSettings.SignboardProfile previewProfile = null;
+            if (req.get("profile") instanceof Map<?, ?> rawProfile) {
+                previewProfile = new com.avery.atrain.model.SignboardSettings.SignboardProfile();
+                WebEditorManager.applyProfilePatch(previewProfile, (Map<String, Object>) rawProfile);
+            }
+            StationSignboardGenerator.SignboardData data = signboardGenerator.resolveDataOffline(
+                    previewStop, targetLine, stopMap, mode, null, null, previewProfile);
+            String svg = signboardGenerator.generateSvg(data);
+            sendText(exchange, 200, "image/svg+xml; charset=utf-8", svg);
+        } catch (IllegalArgumentException e) {
+            sendText(exchange, 400, "text/plain; charset=utf-8", e.getMessage());
+        }
+    }
+
+    private WebEditorManager getEditorManager() {
+        if (plugin != null && plugin.getWebEditorManager() != null) {
+            return plugin.getWebEditorManager();
+        }
+        return fallbackEditorManager;
+    }
+
+    private static String readRequestBody(HttpExchange exchange) throws IOException {
+        try (InputStream is = exchange.getRequestBody()) {
+            if (is == null) return "";
+            byte[] buf = new byte[4096];
+            int total = 0;
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                total += read;
+                if (total > MAX_POST_BODY_BYTES) {
+                    return null;
+                }
+                baos.write(buf, 0, read);
+            }
+            return baos.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String readClasspathText(String resourcePath) {
+        try (InputStream is = WebMapServer.class.getResourceAsStream(resourcePath)) {
+            if (is == null) return null;
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     private static void sendText(HttpExchange exchange, int status, String contentType, String body) throws IOException {
         sendBytes(exchange, status, contentType, body.getBytes(StandardCharsets.UTF_8));
     }
@@ -608,9 +796,13 @@ public class WebMapServer {
     private static Stop copyStop(Stop src) {
         Stop copy = new Stop(src.getId(), src.getDisplayName(), src.getWorld());
         copy.setEnglishName(src.getEnglishName());
+        copy.setDwellTimeTicks(src.getDwellTimeTicks());
         copy.setOwnerUuid(src.getOwnerUuid());
         copy.setOwnerName(src.getOwnerName());
         copy.setPublicAccess(src.isPublicAccess());
+        for (java.util.UUID uuid : src.getAllowedPlayers()) {
+            copy.addAllowedPlayer(uuid);
+        }
         copy.setFareMode(src.getFareMode());
         copy.setFlatFare(src.getFlatFare());
         copy.setFarePerBlock(src.getFarePerBlock());
@@ -619,8 +811,15 @@ public class WebMapServer {
         copy.setReturnLineId(src.getReturnLineId());
         copy.setInfoPrev(src.getInfoPrev());
         copy.setInfoNext(src.getInfoNext());
+        copy.setKeyDirection(src.getKeyDirection());
+        copy.setKeyStations(new ArrayList<>(src.getKeyStations()));
+        copy.setAdminInfo(src.getAdminInfo());
+        copy.setLineTravelSeconds(new HashMap<>(src.getLineTravelSeconds()));
         copy.setGoldBlocks(src.getGoldBlocks());
         copy.setReturnGoldBlocks(src.getReturnGoldBlocks());
+        if (src.getSignboardSettings() != null) {
+            copy.setSignboardSettings(src.getSignboardSettings().copy());
+        }
         return copy;
     }
 
@@ -710,286 +909,11 @@ public class WebMapServer {
                 inlineSvg = inlineSvg.substring(endDecl + 2).stripLeading();
             }
         }
-        String template = """
-                <!DOCTYPE html>
-                <html lang="zh-Hant">
-                <head>
-                  <meta charset="UTF-8">
-                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                  <title>__ATRAIN_TITLE__</title>
-                  <style>
-                    :root { color-scheme: dark; --bg: #0f172a; --panel: #1e293b; --border: #334155; --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; }
-                    * { box-sizing: border-box; margin: 0; padding: 0; }
-                    body { font-family: 'Segoe UI', 'Noto Sans TC', sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-                    header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; z-index: 10; }
-                    .brand { font-size: 17px; font-weight: 700; letter-spacing: .3px; margin-right: 8px; }
-                    .search-box { position: relative; flex: 1; max-width: 340px; min-width: 180px; }
-                    .search-box input { width: 100%; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 13px; outline: none; }
-                    .search-box input:focus { border-color: var(--accent); }
-                    .search-results { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; max-height: 240px; overflow-y: auto; display: none; box-shadow: 0 12px 24px rgba(0,0,0,.45); z-index: 30; }
-                    .search-item { padding: 8px 12px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
-                    .search-item:hover { background: #334155; }
-                    .search-sub { color: var(--muted); font-size: 11px; }
-                    .toolbar { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-                    button { background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
-                    button:hover { border-color: var(--accent); color: var(--accent); }
-                    .ver-badge { font-size: 11px; color: var(--muted); padding: 4px 8px; border-radius: 6px; background: #0f172a; border: 1px solid var(--border); }
-                    main { flex: 1; display: flex; position: relative; overflow: hidden; }
-                    #viewport { flex: 1; position: relative; overflow: hidden; cursor: grab; user-select: none; touch-action: none; }
-                    #viewport.dragging { cursor: grabbing; }
-                    #map-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
-                    #map-stage svg { display: block; width: 1200px; height: 800px; }
-                    .station.selected .station-ring { stroke: #38bdf8 !important; stroke-width: 4px !important; }
-                    aside { width: 300px; background: var(--panel); border-left: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
-                    aside.hidden { display: none; }
-                    .aside-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-                    .station-title { font-size: 18px; font-weight: 700; }
-                    .station-id { font-size: 11px; color: var(--muted); font-family: monospace; margin-top: 2px; }
-                    .field { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
-                    .label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
-                    .value { font-size: 13px; color: var(--text); word-break: break-word; }
-                    .pills { display: flex; flex-wrap: wrap; gap: 6px; }
-                    .pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #0f172a; border: 1px solid var(--border); }
-                    .hint { position: absolute; bottom: 12px; left: 14px; font-size: 11px; color: var(--muted); background: rgba(15,23,42,.82); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); pointer-events: none; }
-                    @media (max-width: 768px) { aside { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; box-shadow: -8px 0 24px rgba(0,0,0,.5); } }
-                  </style>
-                </head>
-                <body>
-                  <header>
-                    <div class="brand">__ATRAIN_TITLE__</div>
-                    <div class="search-box">
-                      <input id="search-input" type="search" placeholder="搜尋站點名稱、ID 或路線..." autocomplete="off">
-                      <div id="search-results" class="search-results"></div>
-                    </div>
-                    <div class="toolbar">
-                      <button id="zoom-in" type="button">＋ 放大</button>
-                      <button id="zoom-out" type="button">－ 縮小</button>
-                      <button id="zoom-reset" type="button">重設視角</button>
-                      <button id="refresh-btn" type="button">重新整理</button>
-                      <span id="ver-badge" class="ver-badge">v__ATRAIN_VERSION__</span>
-                    </div>
-                  </header>
-                  <main>
-                    <div id="viewport">
-                      <div id="map-stage">__ATRAIN_SVG__</div>
-                      <div class="hint">滾輪縮放・拖曳平移・點擊車站檢視詳情</div>
-                    </div>
-                    <aside id="detail-panel" class="hidden">
-                      <div class="aside-head">
-                        <div>
-                          <div id="d-name" class="station-title"></div>
-                          <div id="d-id" class="station-id"></div>
-                        </div>
-                        <button id="close-panel" type="button">✕</button>
-                      </div>
-                      <div class="field"><div class="label">所屬路線</div><div id="d-lines" class="pills"></div></div>
-                      <div class="field"><div class="label">擁有者</div><div id="d-owner" class="value"></div></div>
-                      <div class="field"><div class="label">存取權限</div><div id="d-public" class="value"></div></div>
-                      <div class="field"><div class="label">票價設定</div><div id="d-fare" class="value"></div></div>
-                      <div class="field"><div class="label">世界與座標</div><div id="d-coords" class="value"></div></div>
-                    </aside>
-                  </main>
-                  <script>
-                    (function () {
-                      let currentVersion = __ATRAIN_VERSION__;
-                      let scale = 1, tx = 0, ty = 0;
-                      let dragging = false, moved = false, startX = 0, startY = 0;
-                      let selectedId = null;
-
-                      const viewport = document.getElementById('viewport');
-                      const stage = document.getElementById('map-stage');
-                      const panel = document.getElementById('detail-panel');
-                      const searchInput = document.getElementById('search-input');
-                      const searchResults = document.getElementById('search-results');
-                      const verBadge = document.getElementById('ver-badge');
-
-                      function applyTransform() {
-                        stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
-                      }
-
-                      function fitView() {
-                        const vw = viewport.clientWidth || 1200;
-                        const vh = viewport.clientHeight || 800;
-                        scale = Math.max(0.35, Math.min(vw / 1200, vh / 800) * 0.96);
-                        tx = (vw - 1200 * scale) / 2;
-                        ty = (vh - 800 * scale) / 2;
-                        applyTransform();
-                      }
-
-                      function zoomAt(factor, cx, cy) {
-                        const next = Math.max(0.25, Math.min(8, scale * factor));
-                        const ratio = next / scale;
-                        tx = cx - (cx - tx) * ratio;
-                        ty = cy - (cy - ty) * ratio;
-                        scale = next;
-                        applyTransform();
-                      }
-
-                      viewport.addEventListener('wheel', (e) => {
-                        e.preventDefault();
-                        const rect = viewport.getBoundingClientRect();
-                        zoomAt(e.deltaY < 0 ? 1.15 : 0.87, e.clientX - rect.left, e.clientY - rect.top);
-                      }, { passive: false });
-
-                      viewport.addEventListener('pointerdown', (e) => {
-                        if (e.button !== 0) return;
-                        dragging = true;
-                        moved = false;
-                        startX = e.clientX - tx;
-                        startY = e.clientY - ty;
-                        viewport.classList.add('dragging');
-                      });
-                      window.addEventListener('pointermove', (e) => {
-                        if (!dragging) return;
-                        const nx = e.clientX - startX;
-                        const ny = e.clientY - startY;
-                        if (Math.abs(nx - tx) > 3 || Math.abs(ny - ty) > 3) moved = true;
-                        tx = nx; ty = ny;
-                        applyTransform();
-                      });
-                      window.addEventListener('pointerup', () => {
-                        dragging = false;
-                        viewport.classList.remove('dragging');
-                      });
-
-                      function showStation(el) {
-                        if (!el) return;
-                        document.querySelectorAll('.station.selected').forEach(n => n.classList.remove('selected'));
-                        el.classList.add('selected');
-                        selectedId = el.dataset.id || null;
-                        document.getElementById('d-name').textContent = el.dataset.name || selectedId || '';
-                        document.getElementById('d-id').textContent = 'ID: ' + (selectedId || '');
-                        const linesWrap = document.getElementById('d-lines');
-                        linesWrap.innerHTML = '';
-                        const rawLines = (el.dataset.lines || '').trim();
-                        if (!rawLines) {
-                          const span = document.createElement('span');
-                          span.className = 'pill';
-                          span.textContent = '尚未加入路線';
-                          linesWrap.appendChild(span);
-                        } else {
-                          rawLines.split(',').map(s => s.trim()).filter(Boolean).forEach(name => {
-                            const span = document.createElement('span');
-                            span.className = 'pill';
-                            span.textContent = name;
-                            linesWrap.appendChild(span);
-                          });
-                        }
-                        document.getElementById('d-owner').textContent = el.dataset.owner ? el.dataset.owner : '系統公有';
-                        document.getElementById('d-public').textContent = el.dataset.public === 'false' ? '私人車站（僅限白名單）' : '公開車站（所有玩家可搭乘）';
-                        document.getElementById('d-fare').textContent = el.dataset.fare || '免費';
-                        document.getElementById('d-coords').textContent = `${el.dataset.world || 'world'} (${el.dataset.coords || '-'})`;
-                        panel.classList.remove('hidden');
-                      }
-
-                      function focusStation(el) {
-                        const ring = el.querySelector('.station-ring');
-                        if (ring) {
-                          const sx = parseFloat(ring.getAttribute('cx'));
-                          const sy = parseFloat(ring.getAttribute('cy'));
-                          scale = Math.max(scale, 1.8);
-                          tx = viewport.clientWidth / 2 - sx * scale;
-                          ty = viewport.clientHeight / 2 - sy * scale;
-                          applyTransform();
-                        }
-                        showStation(el);
-                      }
-
-                      function bindStations() {
-                        stage.querySelectorAll('.station').forEach(el => {
-                          el.addEventListener('click', (e) => {
-                            if (moved) return;
-                            e.stopPropagation();
-                            showStation(el);
-                          });
-                        });
-                        if (selectedId) {
-                          const active = Array.from(stage.querySelectorAll('.station')).find(n => n.dataset.id === selectedId);
-                          if (active) showStation(active);
-                        }
-                      }
-
-                      function renderSearch() {
-                        const q = searchInput.value.trim().toLowerCase();
-                        searchResults.innerHTML = '';
-                        if (!q) { searchResults.style.display = 'none'; return; }
-                        const matches = Array.from(stage.querySelectorAll('.station')).filter(el => {
-                          const hay = `${el.dataset.name || ''} ${el.dataset.id || ''} ${el.dataset.lines || ''}`.toLowerCase();
-                          return hay.includes(q);
-                        }).slice(0, 12);
-                        if (!matches.length) { searchResults.style.display = 'none'; return; }
-                        matches.forEach(el => {
-                          const item = document.createElement('div');
-                          item.className = 'search-item';
-                          const left = document.createElement('span');
-                          left.textContent = el.dataset.name || el.dataset.id;
-                          const right = document.createElement('span');
-                          right.className = 'search-sub';
-                          right.textContent = el.dataset.lines || el.dataset.world || '';
-                          item.appendChild(left);
-                          item.appendChild(right);
-                          item.addEventListener('click', () => {
-                            searchResults.style.display = 'none';
-                            focusStation(el);
-                          });
-                          searchResults.appendChild(item);
-                        });
-                        searchResults.style.display = 'block';
-                      }
-
-                      searchInput.addEventListener('input', renderSearch);
-                      searchInput.addEventListener('keydown', (e) => {
-                        if (e.key === 'Enter') {
-                          const first = searchResults.querySelector('.search-item');
-                          if (first) first.click();
-                        }
-                      });
-                      document.addEventListener('click', (e) => {
-                        if (!e.target.closest('.search-box')) searchResults.style.display = 'none';
-                      });
-
-                      document.getElementById('zoom-in').addEventListener('click', () => zoomAt(1.25, viewport.clientWidth / 2, viewport.clientHeight / 2));
-                      document.getElementById('zoom-out').addEventListener('click', () => zoomAt(0.8, viewport.clientWidth / 2, viewport.clientHeight / 2));
-                      document.getElementById('zoom-reset').addEventListener('click', fitView);
-                      document.getElementById('close-panel').addEventListener('click', () => panel.classList.add('hidden'));
-
-                      async function reloadSvg(forceVersion) {
-                        const res = await fetch('/map.svg', { cache: 'no-store' });
-                        if (!res.ok) return;
-                        stage.innerHTML = await res.text();
-                        if (typeof forceVersion === 'number') {
-                          currentVersion = forceVersion;
-                          verBadge.textContent = 'v' + currentVersion;
-                        }
-                        bindStations();
-                      }
-
-                      document.getElementById('refresh-btn').addEventListener('click', async () => {
-                        try {
-                          const r = await fetch('/api/version', { cache: 'no-store' });
-                          const d = r.ok ? await r.json() : null;
-                          await reloadSvg(d && typeof d.version === 'number' ? d.version : currentVersion);
-                        } catch (_) {}
-                      });
-
-                      setInterval(async () => {
-                        try {
-                          const res = await fetch('/api/version', { cache: 'no-store' });
-                          if (!res.ok) return;
-                          const data = await res.json();
-                          if (typeof data.version === 'number' && data.version !== currentVersion) {
-                            await reloadSvg(data.version);
-                          }
-                        } catch (_) {}
-                      }, 10000);
-
-                      fitView();
-                      bindStations();
-                    })();
-                  </script>
-                </body>
-                </html>
-                """;
+        String template = readClasspathText("/web/index.html");
+        if (template == null) {
+            template = "<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"UTF-8\"><title>__ATRAIN_TITLE__</title></head>"
+                    + "<body><div>__ATRAIN_SVG__</div></body></html>";
+        }
         String verStr = String.valueOf(bundle.version());
         return template
                 .replace("__ATRAIN_TITLE__", safeTitle)

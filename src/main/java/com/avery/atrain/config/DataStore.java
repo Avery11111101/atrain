@@ -3,6 +3,7 @@ package com.avery.atrain.config;
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
+import com.avery.atrain.model.SignboardSettings;
 import com.avery.atrain.model.Stop;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -161,6 +162,14 @@ public class DataStore {
                 }
                 stop.setLineTravelSeconds(travel);
             }
+            ConfigurationSection signSec = ss.getConfigurationSection("signboard");
+            if (signSec != null) {
+                SignboardSettings settings = new SignboardSettings();
+                settings.setDefaultProfile(loadSignboardProfile(signSec.getConfigurationSection("default")));
+                settings.setForwardProfile(loadSignboardProfile(signSec.getConfigurationSection("forward")));
+                settings.setReturnProfile(loadSignboardProfile(signSec.getConfigurationSection("return")));
+                stop.setSignboardSettings(settings);
+            }
             stops.put(id, stop);
         }
     }
@@ -234,6 +243,12 @@ public class DataStore {
                     yaml.set(path + ".travel_seconds." + e.getKey(), e.getValue());
                 }
             }
+            SignboardSettings sb = stop.getSignboardSettings();
+            if (sb != null && !sb.isAllAuto()) {
+                saveSignboardProfile(yaml, path + ".signboard.default", sb.getDefaultProfile());
+                saveSignboardProfile(yaml, path + ".signboard.forward", sb.getForwardProfile());
+                saveSignboardProfile(yaml, path + ".signboard.return", sb.getReturnProfile());
+            }
         }
         try { yaml.save(file); } catch (IOException e) {
             plugin.getLogger().severe("無法儲存 stops.yml: " + e.getMessage());
@@ -258,6 +273,50 @@ public class DataStore {
             } catch (NumberFormatException ignored) {}
         }
         return segments;
+    }
+
+    private static SignboardSettings.SignboardProfile loadSignboardProfile(ConfigurationSection sec) {
+        SignboardSettings.SignboardProfile p = new SignboardSettings.SignboardProfile();
+        if (sec == null) return p;
+        p.setArrowDirection(sec.getString("arrow_direction"));
+        p.setPlatformLabel(sec.getString("platform_label"));
+        p.setStationName(sec.getString("station_name"));
+        p.setSubtitle(sec.getString("subtitle"));
+        p.setLeftStopText(sec.getString("left_stop_text"));
+        p.setRightStopText(sec.getString("right_stop_text"));
+        p.setBgColor(sec.getString("bg_color"));
+        p.setBorderColor(sec.getString("border_color"));
+        p.setPlatformBgColor(sec.getString("platform_bg_color"));
+        p.setPlatformTextColor(sec.getString("platform_text_color"));
+        p.setTitleTextColor(sec.getString("title_text_color"));
+        p.setSubtitleTextColor(sec.getString("subtitle_text_color"));
+        p.setBarColor(sec.getString("bar_color"));
+        p.setBarTextColor(sec.getString("bar_text_color"));
+        if (sec.contains("show_center_block")) {
+            p.setShowCenterBlock(sec.getBoolean("show_center_block"));
+        }
+        p.setCenterBlockColor(sec.getString("center_block_color"));
+        return p;
+    }
+
+    private static void saveSignboardProfile(YamlConfiguration yaml, String base, SignboardSettings.SignboardProfile p) {
+        if (p == null || p.isAllAuto()) return;
+        if (p.getArrowDirection() != null) yaml.set(base + ".arrow_direction", p.getArrowDirection());
+        if (p.getPlatformLabel() != null) yaml.set(base + ".platform_label", p.getPlatformLabel());
+        if (p.getStationName() != null) yaml.set(base + ".station_name", p.getStationName());
+        if (p.getSubtitle() != null) yaml.set(base + ".subtitle", p.getSubtitle());
+        if (p.getLeftStopText() != null) yaml.set(base + ".left_stop_text", p.getLeftStopText());
+        if (p.getRightStopText() != null) yaml.set(base + ".right_stop_text", p.getRightStopText());
+        if (p.getBgColor() != null) yaml.set(base + ".bg_color", p.getBgColor());
+        if (p.getBorderColor() != null) yaml.set(base + ".border_color", p.getBorderColor());
+        if (p.getPlatformBgColor() != null) yaml.set(base + ".platform_bg_color", p.getPlatformBgColor());
+        if (p.getPlatformTextColor() != null) yaml.set(base + ".platform_text_color", p.getPlatformTextColor());
+        if (p.getTitleTextColor() != null) yaml.set(base + ".title_text_color", p.getTitleTextColor());
+        if (p.getSubtitleTextColor() != null) yaml.set(base + ".subtitle_text_color", p.getSubtitleTextColor());
+        if (p.getBarColor() != null) yaml.set(base + ".bar_color", p.getBarColor());
+        if (p.getBarTextColor() != null) yaml.set(base + ".bar_text_color", p.getBarTextColor());
+        if (p.getShowCenterBlock() != null) yaml.set(base + ".show_center_block", p.getShowCenterBlock());
+        if (p.getCenterBlockColor() != null) yaml.set(base + ".center_block_color", p.getCenterBlockColor());
     }
 
     private static void writeSegmentSection(YamlConfiguration yaml, String basePath,

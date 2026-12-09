@@ -2,6 +2,7 @@ package com.avery.atrain.web;
 
 import com.avery.atrain.AtrainPlugin;
 import com.avery.atrain.model.Line;
+import com.avery.atrain.model.SignboardSettings;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.model.TravelDirection;
 import com.avery.atrain.sign.SignDirectionMode;
@@ -90,6 +91,35 @@ public class StationSignboardGenerator {
     private final AtrainPlugin plugin;
 
     /**
+     * 看板樣式設定（對應預設模板或站點自訂覆寫）。
+     */
+    public record SignboardStyle(
+            String arrowDirection,
+            String bgColor,
+            String borderColor,
+            String platformBgColor,
+            String platformTextColor,
+            String titleTextColor,
+            String subtitleTextColor,
+            String barTextColor,
+            boolean showCenterBlock,
+            String centerBlockColor
+    ) {
+        public static final SignboardStyle DEFAULT = new SignboardStyle(
+                SignboardSettings.ARROW_LEFT,
+                "#FFFFFF",
+                "#000000",
+                "#A8A8A8",
+                "#000000",
+                "#000000",
+                "#000000",
+                null,
+                true,
+                "#F8EC44"
+        );
+    }
+
+    /**
      * 看板渲染資料模型。
      */
     public record SignboardData(
@@ -102,8 +132,25 @@ public class StationSignboardGenerator {
             String nextStopName,
             String lineName,
             String lineColorHex,
-            boolean isReturn
-    ) {}
+            boolean isReturn,
+            SignboardStyle style
+    ) {
+        public SignboardData(
+                String stopId,
+                String stationName,
+                String englishSubtitle,
+                String platformLabel,
+                String directionTarget,
+                String prevStopName,
+                String nextStopName,
+                String lineName,
+                String lineColorHex,
+                boolean isReturn
+        ) {
+            this(stopId, stationName, englishSubtitle, platformLabel, directionTarget,
+                    prevStopName, nextStopName, lineName, lineColorHex, isReturn, SignboardStyle.DEFAULT);
+        }
+    }
 
     public StationSignboardGenerator() {
         this.plugin = null;
@@ -160,6 +207,21 @@ public class StationSignboardGenerator {
             String platformOverride,
             String subtitleOverride
     ) {
+        return resolveDataOffline(stop, line, stopMap, mode, platformOverride, subtitleOverride, null);
+    }
+
+    /**
+     * 無 Bukkit 依賴的核心資料組裝方法，支援傳入預覽用的看板設定覆寫（如網頁編輯器即時預覽）。
+     */
+    public SignboardData resolveDataOffline(
+            Stop stop,
+            Line line,
+            Map<String, Stop> stopMap,
+            SignDirectionMode mode,
+            String platformOverride,
+            String subtitleOverride,
+            SignboardSettings.SignboardProfile previewOverride
+    ) {
         if (stop == null) {
             return null;
         }
@@ -179,7 +241,7 @@ public class StationSignboardGenerator {
             nextName = isReturn ? cleanManual(stop.getInfoPrev()) : cleanManual(stop.getInfoNext());
         }
 
-        return buildSignboardData(stop, line, stopMap, effectiveMode, prevName, nextName, platformOverride, subtitleOverride);
+        return buildSignboardData(stop, line, stopMap, effectiveMode, prevName, nextName, platformOverride, subtitleOverride, previewOverride);
     }
 
     private SignboardData buildSignboardData(
@@ -192,15 +254,45 @@ public class StationSignboardGenerator {
             String platformOverride,
             String subtitleOverride
     ) {
+        return buildSignboardData(stop, line, stopMap, mode, rawPrev, rawNext, platformOverride, subtitleOverride, null);
+    }
+
+    private SignboardData buildSignboardData(
+            Stop stop,
+            Line line,
+            Map<String, Stop> stopMap,
+            SignDirectionMode mode,
+            String rawPrev,
+            String rawNext,
+            String platformOverride,
+            String subtitleOverride,
+            SignboardSettings.SignboardProfile previewOverride
+    ) {
         boolean isReturn = mode == SignDirectionMode.RETURN;
-        String stationName = stripColorCodes(stop.getDisplayName());
+        SignboardSettings.SignboardProfile profile = stop.getSignboardSettings() != null
+                ? stop.getSignboardSettings().resolveEffective(mode)
+                : new SignboardSettings.SignboardProfile();
+        if (previewOverride != null) {
+            profile = profile.mergeWith(previewOverride);
+        }
+
+        String stationName = (profile.getStationName() != null)
+                ? stripColorCodes(profile.getStationName())
+                : stripColorCodes(stop.getDisplayName());
         if (stationName.isBlank()) {
             stationName = stop.getId();
         }
 
         String subtitle;
         if (subtitleOverride != null && !subtitleOverride.isBlank()) {
-            subtitle = stripColorCodes(subtitleOverride);
+            subtitle = "-".equals(subtitleOverride.trim()) || "none".equalsIgnoreCase(subtitleOverride.trim())
+                    ? ""
+                    : stripColorCodes(subtitleOverride);
+        } else if (profile.getSubtitle() != null) {
+            String subVal = profile.getSubtitle().trim();
+            subtitle = ("-".equals(subVal) || "none".equalsIgnoreCase(subVal))
+                    ? ""
+                    : stripColorCodes(subVal);
         } else {
             subtitle = stripColorCodes(stop.getEnglishName());
         }
@@ -208,21 +300,52 @@ public class StationSignboardGenerator {
         String platformLabel;
         if (platformOverride != null && !platformOverride.isBlank()) {
             platformLabel = stripColorCodes(platformOverride);
+        } else if (profile.getPlatformLabel() != null) {
+            platformLabel = stripColorCodes(profile.getPlatformLabel());
         } else if (isReturn && !stop.getReturnGoldBlocks().isEmpty()) {
             platformLabel = "第二月台";
         } else {
             platformLabel = "第一月台";
         }
 
+        String arrowDir = profile.getArrowDirection() != null
+                ? profile.getArrowDirection()
+                : SignboardSettings.ARROW_LEFT;
+
         String prevName = normalizeTerminalName(stripColorCodes(rawPrev), "起點");
         String nextName = normalizeTerminalName(stripColorCodes(rawNext), "終點");
         String directionTarget = resolveDirectionTarget(stop, line, stopMap, isReturn, nextName);
+
+        // 依箭頭方向決定左右預設站名；若有手動覆寫則優先採用覆寫值
+        String leftTextDefault = SignboardSettings.ARROW_RIGHT.equals(arrowDir) ? prevName : nextName;
+        String rightTextDefault = SignboardSettings.ARROW_RIGHT.equals(arrowDir) ? nextName : prevName;
+        String effectiveLeftText = profile.getLeftStopText() != null
+                ? stripColorCodes(profile.getLeftStopText())
+                : leftTextDefault;
+        String effectiveRightText = profile.getRightStopText() != null
+                ? stripColorCodes(profile.getRightStopText())
+                : rightTextDefault;
 
         String lineName = (line != null && line.getDisplayName() != null && !line.getDisplayName().isBlank())
                 ? stripColorCodes(line.getDisplayName())
                 : "未指定路線";
 
-        String lineColorHex = resolveLineColorHex(line);
+        String lineColorHex = profile.getBarColor() != null
+                ? profile.getBarColor()
+                : resolveLineColorHex(line);
+
+        SignboardStyle style = new SignboardStyle(
+                arrowDir,
+                orDefault(profile.getBgColor(), SignboardStyle.DEFAULT.bgColor()),
+                orDefault(profile.getBorderColor(), SignboardStyle.DEFAULT.borderColor()),
+                orDefault(profile.getPlatformBgColor(), SignboardStyle.DEFAULT.platformBgColor()),
+                orDefault(profile.getPlatformTextColor(), SignboardStyle.DEFAULT.platformTextColor()),
+                orDefault(profile.getTitleTextColor(), SignboardStyle.DEFAULT.titleTextColor()),
+                orDefault(profile.getSubtitleTextColor(), SignboardStyle.DEFAULT.subtitleTextColor()),
+                profile.getBarTextColor(),
+                profile.getShowCenterBlock() == null || profile.getShowCenterBlock(),
+                orDefault(profile.getCenterBlockColor(), SignboardStyle.DEFAULT.centerBlockColor())
+        );
 
         return new SignboardData(
                 stop.getId(),
@@ -230,12 +353,17 @@ public class StationSignboardGenerator {
                 subtitle,
                 platformLabel,
                 directionTarget,
-                prevName,
-                nextName,
+                effectiveRightText,
+                effectiveLeftText,
                 lineName,
                 lineColorHex,
-                isReturn
+                isReturn,
+                style
         );
+    }
+
+    private static String orDefault(String val, String def) {
+        return (val != null && !val.isBlank()) ? val : def;
     }
 
     /**
@@ -260,8 +388,13 @@ public class StationSignboardGenerator {
         int nextFontSize = computeScaledFontSize(data.nextStopName(), 44, 5, 24);
         int prevFontSize = computeScaledFontSize(data.prevStopName(), 44, 5, 24);
 
+        SignboardStyle style = data.style() != null ? data.style() : SignboardStyle.DEFAULT;
+        String arrowDir = style.arrowDirection() != null ? style.arrowDirection() : SignboardSettings.ARROW_LEFT;
+
         String barColor = data.lineColorHex();
-        String barTextColor = isDarkColor(barColor) ? "#FFFFFF" : "#000000";
+        String barTextColor = (style.barTextColor() != null && !style.barTextColor().isBlank())
+                ? style.barTextColor()
+                : (isDarkColor(barColor) ? "#FFFFFF" : "#000000");
 
         StringBuilder sb = new StringBuilder(2048);
         sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")
@@ -283,37 +416,57 @@ public class StationSignboardGenerator {
         sb.append("    </style>\n");
         sb.append("  </defs>\n\n");
 
-        // White background & thick black border
-        sb.append("  <rect x=\"0\" y=\"0\" width=\"1000\" height=\"500\" fill=\"#FFFFFF\" />\n");
-        sb.append("  <rect x=\"6\" y=\"6\" width=\"988\" height=\"488\" fill=\"none\" stroke=\"#000000\" stroke-width=\"12\" />\n\n");
+        // Background & thick border
+        sb.append("  <rect x=\"0\" y=\"0\" width=\"1000\" height=\"500\" fill=\"")
+                .append(escapeXml(style.bgColor())).append("\" />\n");
+        sb.append("  <rect x=\"6\" y=\"6\" width=\"988\" height=\"488\" fill=\"none\" stroke=\"")
+                .append(escapeXml(style.borderColor())).append("\" stroke-width=\"12\" />\n\n");
 
-        // Top gray semi-ellipse dome & platform title
-        sb.append("  <path d=\"M 225 12 A 275 96 0 0 0 775 12 Z\" fill=\"#A8A8A8\" />\n");
-        sb.append("  <text x=\"500\" y=\"72\" text-anchor=\"middle\" font-size=\"54\" font-weight=\"500\" letter-spacing=\"4\" fill=\"#000000\" class=\"cjk\">")
+        // Top semi-ellipse dome & platform title
+        sb.append("  <path d=\"M 225 12 A 275 96 0 0 0 775 12 Z\" fill=\"")
+                .append(escapeXml(style.platformBgColor())).append("\" />\n");
+        sb.append("  <text x=\"500\" y=\"72\" text-anchor=\"middle\" font-size=\"54\" font-weight=\"500\" letter-spacing=\"4\" fill=\"")
+                .append(escapeXml(style.platformTextColor())).append("\" class=\"cjk\">")
                 .append(escapeXml(data.platformLabel())).append("</text>\n\n");
 
         // Main station name
         sb.append("  <text x=\"500\" y=\"252\" text-anchor=\"middle\" font-size=\"").append(titleFontSize)
-                .append("\" font-weight=\"700\" letter-spacing=\"10\" fill=\"#000000\" class=\"cjk\">")
+                .append("\" font-weight=\"700\" letter-spacing=\"10\" fill=\"")
+                .append(escapeXml(style.titleTextColor())).append("\" class=\"cjk\">")
                 .append(escapeXml(data.stationName())).append("</text>\n\n");
 
-        // Directional line arrow pointing left & yellow center block
-        sb.append("  <polygon points=\"18,362 110,324 988,324 988,400 110,400\" fill=\"")
-                .append(escapeXml(barColor)).append("\" />\n");
-        sb.append("  <rect x=\"458\" y=\"324\" width=\"84\" height=\"76\" fill=\"#F8EC44\" />\n\n");
+        // Directional line bar & optional center block
+        switch (arrowDir) {
+            case SignboardSettings.ARROW_RIGHT -> sb.append("  <polygon points=\"12,324 890,324 982,362 890,400 12,400\" fill=\"")
+                    .append(escapeXml(barColor)).append("\" />\n");
+            case SignboardSettings.ARROW_BOTH -> sb.append("  <polygon points=\"18,362 110,324 890,324 982,362 890,400 110,400\" fill=\"")
+                    .append(escapeXml(barColor)).append("\" />\n");
+            case SignboardSettings.ARROW_NONE -> sb.append("  <rect x=\"12\" y=\"324\" width=\"976\" height=\"76\" fill=\"")
+                    .append(escapeXml(barColor)).append("\" />\n");
+            default -> sb.append("  <polygon points=\"18,362 110,324 988,324 988,400 110,400\" fill=\"")
+                    .append(escapeXml(barColor)).append("\" />\n");
+        }
+        if (style.showCenterBlock()) {
+            sb.append("  <rect x=\"458\" y=\"324\" width=\"84\" height=\"76\" fill=\"")
+                    .append(escapeXml(style.centerBlockColor())).append("\" />\n\n");
+        }
 
-        // Adjacent station names inside arrow (left = next stop in travel dir, right = prev stop)
-        sb.append("  <text x=\"130\" y=\"378\" text-anchor=\"start\" font-size=\"").append(nextFontSize)
-                .append("\" font-weight=\"500\" fill=\"").append(barTextColor).append("\" class=\"cjk\">")
+        int leftTextX = (SignboardSettings.ARROW_RIGHT.equals(arrowDir) || SignboardSettings.ARROW_NONE.equals(arrowDir)) ? 36 : 130;
+        int rightTextX = (SignboardSettings.ARROW_RIGHT.equals(arrowDir) || SignboardSettings.ARROW_BOTH.equals(arrowDir)) ? 870 : 964;
+
+        // Adjacent station names inside bar
+        sb.append("  <text x=\"").append(leftTextX).append("\" y=\"378\" text-anchor=\"start\" font-size=\"").append(nextFontSize)
+                .append("\" font-weight=\"500\" fill=\"").append(escapeXml(barTextColor)).append("\" class=\"cjk\">")
                 .append(escapeXml(data.nextStopName())).append("</text>\n");
-        sb.append("  <text x=\"964\" y=\"378\" text-anchor=\"end\" font-size=\"").append(prevFontSize)
-                .append("\" font-weight=\"500\" fill=\"").append(barTextColor).append("\" class=\"cjk\">")
+        sb.append("  <text x=\"").append(rightTextX).append("\" y=\"378\" text-anchor=\"end\" font-size=\"").append(prevFontSize)
+                .append("\" font-weight=\"500\" fill=\"").append(escapeXml(barTextColor)).append("\" class=\"cjk\">")
                 .append(escapeXml(data.prevStopName())).append("</text>\n");
 
         // Optional English station name (hidden when not set)
         if (hasSubtitle) {
             sb.append("\n  <text x=\"500\" y=\"462\" text-anchor=\"middle\" font-size=\"").append(subtitleFontSize)
-                    .append("\" font-weight=\"500\" letter-spacing=\"1\" fill=\"#000000\" class=\"mono\">")
+                    .append("\" font-weight=\"500\" letter-spacing=\"1\" fill=\"")
+                    .append(escapeXml(style.subtitleTextColor())).append("\" class=\"mono\">")
                     .append(escapeXml(data.englishSubtitle())).append("</text>\n");
         }
 
@@ -361,80 +514,112 @@ public class StationSignboardGenerator {
             g.translate(offsetX, offsetY);
             g.setClip(0, 0, drawW, drawH);
 
-            // White background & thick black border
-            g.setColor(Color.WHITE);
+            SignboardStyle style = data.style() != null ? data.style() : SignboardStyle.DEFAULT;
+            String arrowDir = style.arrowDirection() != null ? style.arrowDirection() : SignboardSettings.ARROW_LEFT;
+
+            // Background & thick border
+            g.setColor(parseHexColor(style.bgColor(), Color.WHITE));
             g.fillRect(0, 0, drawW, drawH);
             int border = Math.max(4, (int) Math.round(12 * scale));
-            g.setColor(Color.BLACK);
+            g.setColor(parseHexColor(style.borderColor(), Color.BLACK));
             g.setStroke(new BasicStroke(border));
             g.drawRect(border / 2, border / 2, drawW - border, drawH - border);
 
             List<Font> fontChain = loadFontChain(customFontDir, fontConfig);
             boolean hasSubtitle = data.englishSubtitle() != null && !data.englishSubtitle().isBlank();
 
-            // Top gray semi-ellipse dome & platform title
-            g.setColor(new Color(0xA8, 0xA8, 0xA8));
+            // Top semi-ellipse dome & platform title
+            g.setColor(parseHexColor(style.platformBgColor(), new Color(0xA8, 0xA8, 0xA8)));
             int tabX = (int) Math.round(225 * scale);
             int tabW = (int) Math.round(550 * scale);
             int tabH = (int) Math.round(192 * scale);
             int tabTop = (int) Math.round(12 * scale) - tabH / 2;
             g.fill(new Arc2D.Double(tabX, tabTop, tabW, tabH, 180, 180, Arc2D.CHORD));
 
-            g.setColor(Color.BLACK);
+            g.setColor(parseHexColor(style.platformTextColor(), Color.BLACK));
             drawCenteredText(g, fontChain, Font.PLAIN, (float) (54 * scale), data.platformLabel(),
                     drawW / 2.0f, (float) (72 * scale));
 
             // Main station name
+            g.setColor(parseHexColor(style.titleTextColor(), Color.BLACK));
             int titleSize = computeScaledFontSize(data.stationName(), 148, 5, 76);
             drawCenteredText(g, fontChain, Font.BOLD, (float) (titleSize * scale), data.stationName(),
                     drawW / 2.0f, (float) (252 * scale));
 
-            // Directional line arrow pointing left
+            // Directional line bar
             Color barColor = parseHexColor(data.lineColorHex());
-            Color barTextColor = isDarkColor(data.lineColorHex()) ? Color.WHITE : Color.BLACK;
-            Polygon arrowBar = new Polygon(
-                    new int[]{
-                            (int) Math.round(18 * scale),
-                            (int) Math.round(110 * scale),
-                            (int) Math.round(988 * scale),
-                            (int) Math.round(988 * scale),
-                            (int) Math.round(110 * scale)
-                    },
-                    new int[]{
-                            (int) Math.round(362 * scale),
-                            (int) Math.round(324 * scale),
-                            (int) Math.round(324 * scale),
-                            (int) Math.round(400 * scale),
-                            (int) Math.round(400 * scale)
-                    },
-                    5
-            );
-            g.setColor(barColor);
-            g.fillPolygon(arrowBar);
+            Color barTextColor = (style.barTextColor() != null && !style.barTextColor().isBlank())
+                    ? parseHexColor(style.barTextColor(), Color.BLACK)
+                    : (isDarkColor(data.lineColorHex()) ? Color.WHITE : Color.BLACK);
 
-            // Yellow center indicator block
-            g.setColor(new Color(0xF8, 0xEC, 0x44));
-            g.fillRect(
-                    (int) Math.round(458 * scale),
-                    (int) Math.round(324 * scale),
-                    (int) Math.round(84 * scale),
-                    (int) Math.round(76 * scale)
-            );
+            g.setColor(barColor);
+            switch (arrowDir) {
+                case SignboardSettings.ARROW_RIGHT -> g.fillPolygon(new Polygon(
+                        new int[]{
+                                (int) Math.round(12 * scale), (int) Math.round(890 * scale),
+                                (int) Math.round(982 * scale), (int) Math.round(890 * scale),
+                                (int) Math.round(12 * scale)
+                        },
+                        new int[]{
+                                (int) Math.round(324 * scale), (int) Math.round(324 * scale),
+                                (int) Math.round(362 * scale), (int) Math.round(400 * scale),
+                                (int) Math.round(400 * scale)
+                        }, 5));
+                case SignboardSettings.ARROW_BOTH -> g.fillPolygon(new Polygon(
+                        new int[]{
+                                (int) Math.round(18 * scale), (int) Math.round(110 * scale),
+                                (int) Math.round(890 * scale), (int) Math.round(982 * scale),
+                                (int) Math.round(890 * scale), (int) Math.round(110 * scale)
+                        },
+                        new int[]{
+                                (int) Math.round(362 * scale), (int) Math.round(324 * scale),
+                                (int) Math.round(324 * scale), (int) Math.round(362 * scale),
+                                (int) Math.round(400 * scale), (int) Math.round(400 * scale)
+                        }, 6));
+                case SignboardSettings.ARROW_NONE -> g.fillRect(
+                        (int) Math.round(12 * scale), (int) Math.round(324 * scale),
+                        (int) Math.round(976 * scale), (int) Math.round(76 * scale));
+                default -> g.fillPolygon(new Polygon(
+                        new int[]{
+                                (int) Math.round(18 * scale), (int) Math.round(110 * scale),
+                                (int) Math.round(988 * scale), (int) Math.round(988 * scale),
+                                (int) Math.round(110 * scale)
+                        },
+                        new int[]{
+                                (int) Math.round(362 * scale), (int) Math.round(324 * scale),
+                                (int) Math.round(324 * scale), (int) Math.round(400 * scale),
+                                (int) Math.round(400 * scale)
+                        }, 5));
+            }
+
+            // Center indicator block
+            if (style.showCenterBlock()) {
+                g.setColor(parseHexColor(style.centerBlockColor(), new Color(0xF8, 0xEC, 0x44)));
+                g.fillRect(
+                        (int) Math.round(458 * scale),
+                        (int) Math.round(324 * scale),
+                        (int) Math.round(84 * scale),
+                        (int) Math.round(76 * scale)
+                );
+            }
 
             // Adjacent station names inside arrow
+            int leftTextX = (SignboardSettings.ARROW_RIGHT.equals(arrowDir) || SignboardSettings.ARROW_NONE.equals(arrowDir)) ? 36 : 130;
+            int rightTextX = (SignboardSettings.ARROW_RIGHT.equals(arrowDir) || SignboardSettings.ARROW_BOTH.equals(arrowDir)) ? 870 : 964;
+
             g.setColor(barTextColor);
             int nextSize = computeScaledFontSize(data.nextStopName(), 44, 5, 24);
             drawLeftText(g, fontChain, Font.PLAIN, (float) (nextSize * scale), data.nextStopName(),
-                    (float) (130 * scale), (float) (378 * scale));
+                    (float) (leftTextX * scale), (float) (378 * scale));
 
             int prevSize = computeScaledFontSize(data.prevStopName(), 44, 5, 24);
             drawRightText(g, fontChain, Font.PLAIN, (float) (prevSize * scale), data.prevStopName(),
-                    (float) (964 * scale), (float) (378 * scale));
+                    (float) (rightTextX * scale), (float) (378 * scale));
 
             // Optional English station name (hidden when not set)
             if (hasSubtitle) {
                 int subSize = computeScaledFontSize(data.englishSubtitle(), 46, 22, 24);
-                g.setColor(Color.BLACK);
+                g.setColor(parseHexColor(style.subtitleTextColor(), Color.BLACK));
                 drawCenteredText(g, fontChain, Font.PLAIN, (float) (subSize * scale), data.englishSubtitle(),
                         drawW / 2.0f, (float) (462 * scale));
             }
@@ -697,10 +882,17 @@ public class StationSignboardGenerator {
     }
 
     private static Color parseHexColor(String hex) {
+        return parseHexColor(hex, new Color(0x09, 0xB5, 0x79));
+    }
+
+    private static Color parseHexColor(String hex, Color fallback) {
+        if (hex == null || hex.isBlank()) {
+            return fallback;
+        }
         try {
             return Color.decode(hex);
         } catch (NumberFormatException e) {
-            return new Color(0x09, 0xB5, 0x79);
+            return fallback;
         }
     }
 

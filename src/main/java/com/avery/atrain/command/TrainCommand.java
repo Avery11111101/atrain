@@ -87,6 +87,8 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             }
             case "speed" -> openSpeedBlock(sender, lang);
             case "web" -> handleWebCommand(sender, args, lang);
+            case "editor" -> handleEditorCommand(sender, lang);
+            case "apply" -> handleApplyCommand(sender, args, lang);
             case "sign" -> handleSignCommand(sender, args, lang);
             case "station" -> handleStationCommand(sender, args, lang);
             case "line" -> handleLineCommand(sender, args, lang);
@@ -130,6 +132,10 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
     private void handleWebCommand(CommandSender sender, String[] args, LanguageManager lang) {
         var webServer = plugin.getWebMapServer();
         if (args.length >= 2) {
+            if ("editor".equalsIgnoreCase(args[1])) {
+                handleEditorCommand(sender, lang);
+                return;
+            }
             if (!"reload".equalsIgnoreCase(args[1])) {
                 sendLang(sender, lang, "web.usage");
                 return;
@@ -164,6 +170,58 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             sendLang(sender, lang, "web.url_svg", Map.of("url", baseUrl + "/map.svg"));
         } else {
             sendLang(sender, lang, "web.status_stopped", Map.of("url", baseUrl + "/"));
+        }
+    }
+
+    private void handleEditorCommand(CommandSender sender, LanguageManager lang) {
+        if (!sender.hasPermission("atrain.admin")) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
+        var webServer = plugin.getWebMapServer();
+        String host = resolveWebHost();
+        int port = (webServer != null && webServer.isRunning())
+                ? webServer.getPort()
+                : plugin.getConfigManager().getWebMapPort();
+        String editorUrl = "http://" + host + ":" + port + "/?tab=editor";
+        if (webServer == null || !webServer.isRunning()) {
+            sendLang(sender, lang, "web.status_stopped", Map.of("url", editorUrl));
+            return;
+        }
+        if (sender instanceof Player p) {
+            Component comp = TextUtil.component("<gold>[ATrain] <white>網頁編輯面板：<aqua><click:open_url:'" + editorUrl + "'><underlined>" + editorUrl + "</underlined></click>")
+                    .append(TextUtil.component("\n<gray>編輯完成後請複製網頁產生的 <yellow>/tr apply <代碼></yellow> 並在此貼上執行。"));
+            p.sendMessage(comp);
+        } else {
+            sender.sendMessage("網頁編輯面板: " + editorUrl);
+            sender.sendMessage("編輯完成後請在管理員聊天室或終端機貼上 /tr apply <代碼>");
+        }
+    }
+
+    private void handleApplyCommand(CommandSender sender, String[] args, LanguageManager lang) {
+        if (!sender.hasPermission("atrain.admin")) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
+        if (args.length < 2 || args[1].isBlank()) {
+            String usage = "<yellow>用法: /tr apply <網頁編輯代碼>";
+            if (sender instanceof Player p) TextUtil.send(p, usage);
+            else sender.sendMessage(TextUtil.colorize(usage));
+            return;
+        }
+        var editorMgr = plugin.getWebEditorManager();
+        if (editorMgr == null) {
+            String err = "<red>網頁編輯器服務尚未初始化。";
+            if (sender instanceof Player p) TextUtil.send(p, err);
+            else sender.sendMessage(TextUtil.colorize(err));
+            return;
+        }
+        var result = editorMgr.applySession(args[1]);
+        String colorPrefix = result.success() ? "<green>✔ " : "<red>✖ ";
+        if (sender instanceof Player p) {
+            TextUtil.send(p, colorPrefix + result.message());
+        } else {
+            sender.sendMessage(TextUtil.colorize(colorPrefix + result.message()));
         }
     }
 
@@ -964,6 +1022,8 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 options.add("line");
             }
             if (sender.hasPermission("atrain.admin")) {
+                options.add("editor");
+                options.add("apply");
                 options.add("update");
                 options.add("reload");
             }
@@ -976,7 +1036,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 case "update" -> sender.hasPermission("atrain.admin")
                         ? filter(List.of("check", "download"), args[1]) : List.of();
                 case "web" -> sender.hasPermission("atrain.admin")
-                        ? filter(List.of("reload"), args[1]) : List.of();
+                        ? filter(List.of("reload", "editor"), args[1]) : List.of();
                 case "sign" -> canUseSignCommand(sender)
                         ? filter(List.of("bind", "unbind", "refresh", "image", "svg"), args[1]) : List.of();
                 case "station" -> canUseStationCommand(sender)

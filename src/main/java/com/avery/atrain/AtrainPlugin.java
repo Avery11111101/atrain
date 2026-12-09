@@ -34,6 +34,7 @@ import com.avery.atrain.sign.StationSignManager;
 import com.avery.atrain.train.TrainController;
 import com.avery.atrain.train.TrainTaskRegistry;
 import com.avery.atrain.util.TextUtil;
+import com.avery.atrain.web.WebEditorManager;
 import com.avery.atrain.web.WebMapServer;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
@@ -78,6 +79,7 @@ public final class AtrainPlugin extends JavaPlugin {
     private FareService fareService;
     private StationSignManager stationSignManager;
     private WebMapServer webMapServer;
+    private WebEditorManager webEditorManager;
     private com.avery.atrain.service.RoutePlannerService routePlannerService;
     private com.avery.atrain.service.ActiveNavigationManager activeNavigationManager;
     private com.avery.atrain.service.ConfigMigrationService configMigrationService;
@@ -194,6 +196,7 @@ public final class AtrainPlugin extends JavaPlugin {
         }
         
         blueMapManager = new BlueMapManager(this);
+        webEditorManager = new WebEditorManager(this);
         try {
             webMapServer = new WebMapServer(this);
             if (configManager.isWebMapEnabled()) {
@@ -370,6 +373,7 @@ public final class AtrainPlugin extends JavaPlugin {
     public FareService getFareService() { return fareService; }
     public StationSignManager getStationSignManager() { return stationSignManager; }
     public WebMapServer getWebMapServer() { return webMapServer; }
+    public WebEditorManager getWebEditorManager() { return webEditorManager; }
     public com.avery.atrain.service.RoutePlannerService getRoutePlannerService() { return routePlannerService; }
     public com.avery.atrain.service.ActiveNavigationManager getActiveNavigationManager() { return activeNavigationManager; }
     public com.avery.atrain.service.ConfigMigrationService getConfigMigrationService() { return configMigrationService; }

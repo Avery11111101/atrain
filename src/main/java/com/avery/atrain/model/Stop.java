@@ -65,6 +65,8 @@ public class Stop {
     private double flatFare = 0.0;
     /** 按距離計費每格單價 */
     private double farePerBlock = 0.0;
+    /** 站點專屬 SVG/PNG 看板樣式設定（未設定項目一律維持 auto 預設模板） */
+    private SignboardSettings signboardSettings = new SignboardSettings();
 
     public Stop() {}
 
@@ -444,6 +446,15 @@ public class Stop {
 
     public void addDisplayBlock(int x, int y, int z) {
         displayBlockKeys.add(BlockCoords.pack(x, y, z));
+    }
+
+    public SignboardSettings getSignboardSettings() {
+        if (signboardSettings == null) signboardSettings = new SignboardSettings();
+        return signboardSettings;
+    }
+
+    public void setSignboardSettings(SignboardSettings signboardSettings) {
+        this.signboardSettings = signboardSettings != null ? signboardSettings : new SignboardSettings();
     }
 
     public Set<Location> getGoldLocations(World w) {
