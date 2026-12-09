@@ -344,9 +344,13 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
     ) {
         Stop stop = null;
         SignDirectionMode mode = SignDirectionMode.AUTO;
+        ImageExecuteMode executeMode = ImageExecuteMode.NONE;
         if (args.length >= 3) {
+            ImageExecuteMode maybeExec = parseImageExecuteMode(args[2]);
             SignDirectionMode maybeMode = parseSignDirectionMode(args[2]);
-            if (maybeMode != null && stopMgr.getStop(args[2]) == null) {
+            if (maybeExec != null && stopMgr.getStop(args[2]) == null) {
+                executeMode = maybeExec;
+            } else if (maybeMode != null && stopMgr.getStop(args[2]) == null) {
                 mode = maybeMode;
             } else {
                 stop = stopMgr.getStop(args[2]);
@@ -358,7 +362,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
         }
         if (stop == null) {
             if (!(sender instanceof Player p)) {
-                sender.sendMessage(TextUtil.component("§c請指定站點 ID：/train sign image <stopId> [auto|forward|return]"));
+                sender.sendMessage(TextUtil.component("§c請指定站點 ID：/train sign image <stopId> [auto|forward|return] [true|false]"));
                 return;
             }
             stop = signMgr.findNearestStop(p.getLocation(), 32.0);
@@ -374,12 +378,25 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (args.length >= 4) {
-            SignDirectionMode explicitMode = parseSignDirectionMode(args[3]);
-            if (explicitMode == null) {
-                sender.sendMessage(TextUtil.component("§c無效的方向參數，請使用 auto、forward 或 return。"));
+            ImageExecuteMode maybeExec = parseImageExecuteMode(args[3]);
+            if (maybeExec != null) {
+                executeMode = maybeExec;
+            } else {
+                SignDirectionMode explicitMode = parseSignDirectionMode(args[3]);
+                if (explicitMode == null) {
+                    sender.sendMessage(TextUtil.component("§c無效的參數，請使用 auto、forward、return 或 true / false。"));
+                    return;
+                }
+                mode = explicitMode;
+            }
+        }
+        if (args.length >= 5) {
+            ImageExecuteMode maybeExec = parseImageExecuteMode(args[4]);
+            if (maybeExec == null) {
+                sender.sendMessage(TextUtil.component("§c無效的自動執行參數，請使用 true 或 false。"));
                 return;
             }
-            mode = explicitMode;
+            executeMode = maybeExec;
         }
 
         Location playerLoc = (sender instanceof Player p) ? p.getLocation() : null;
@@ -394,7 +411,8 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             outDir.mkdirs();
         }
         String safeFileId = stop.getId().replaceAll("[^A-Za-z0-9_\\-]", "_");
-        File outFile = new File(outDir, safeFileId + "_" + dirParam + ".svg");
+        String mapName = safeFileId + "_" + dirParam;
+        File outFile = new File(outDir, mapName + ".svg");
         try {
             Files.writeString(outFile.toPath(), svg, StandardCharsets.UTF_8);
         } catch (IOException e) {
@@ -422,14 +440,90 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                     .clickEvent(ClickEvent.openUrl(pngUrl))
                     .hoverEvent(HoverEvent.showText(TextUtil.component("§e點擊開啟 384×256 PNG 地圖繪"))));
 
-            boolean hasImageFrame = Bukkit.getPluginManager().isPluginEnabled("ImageFrame");
+            boolean hasImageFrame = com.avery.atrain.sign.ImageFrameHook.isEnabled();
             String prefix = hasImageFrame ? "§a[ImageFrame] 點此套用 2×3 地圖繪指令: §f" : "§e[可選 ImageFrame] 2×3 布置指令: §f";
             sender.sendMessage(TextUtil.component(prefix + ifCmd)
                     .clickEvent(ClickEvent.suggestCommand(ifCmd))
                     .hoverEvent(HoverEvent.showText(TextUtil.component("§e點擊填入指令到聊天框"))));
+
+            if (executeMode != ImageExecuteMode.NONE) {
+                executeImageFrameForPlayer(sender, stop, dirParam, mapName, ifCmd, executeMode);
+            }
         } else {
             sender.sendMessage(TextUtil.component("§e提示：目前 Web 伺服器未啟動，僅輸出本機 SVG 檔案；啟用 web-map 後即可搭配 ImageFrame 透過 URL 載入 2×3 地圖繪。"));
         }
+    }
+
+    private void executeImageFrameForPlayer(
+            CommandSender sender,
+            Stop stop,
+            String dirParam,
+            String mapName,
+            String ifCmd,
+            ImageExecuteMode executeMode
+    ) {
+        if (!(sender instanceof Player p)) {
+            sender.sendMessage(TextUtil.component("§c僅玩家可自動執行 ImageFrame 地圖繪建立指令。"));
+            return;
+        }
+        if (!com.avery.atrain.sign.ImageFrameHook.isEnabled()) {
+            p.sendMessage(TextUtil.component("§c伺服器未啟用 ImageFrame 插件，無法自動執行地圖繪指令。"));
+            return;
+        }
+        String createRawCmd = ifCmd.startsWith("/") ? ifCmd.substring(1) : ifCmd;
+        if (executeMode == ImageExecuteMode.REPLACE) {
+            String deleteCmd = buildImageFrameDeleteCommand(mapName);
+            p.performCommand(deleteCmd.startsWith("/") ? deleteCmd.substring(1) : deleteCmd);
+            p.sendMessage(TextUtil.component("§e正在刪除舊地圖畫並重新建立：§f" + mapName));
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (p.isOnline()) {
+                    p.performCommand(createRawCmd);
+                }
+            }, 2L);
+            return;
+        }
+
+        if (com.avery.atrain.sign.ImageFrameHook.hasMapForPlayer(p, mapName)) {
+            String replaceCmd = buildImageFrameReplaceCommand(stop.getId(), dirParam);
+            String deleteCmd = buildImageFrameDeleteCommand(mapName);
+            p.sendMessage(TextUtil.component("§c您已經建立過同名的地圖畫了！（§f" + mapName + "§c）"));
+            p.sendMessage(TextUtil.component("§e是否取代原本的地圖畫？ ")
+                    .append(TextUtil.component("§a[✔ 取代原本的]")
+                            .clickEvent(ClickEvent.runCommand(replaceCmd))
+                            .hoverEvent(HoverEvent.showText(TextUtil.component("§e點擊自動執行刪除並重新建立 " + mapName))))
+                    .append(TextUtil.component("  "))
+                    .append(TextUtil.component("§c[" + deleteCmd + "]")
+                            .clickEvent(ClickEvent.suggestCommand(deleteCmd))
+                            .hoverEvent(HoverEvent.showText(TextUtil.component("§e點擊填入刪除指令到聊天框")))));
+            return;
+        }
+
+        p.performCommand(createRawCmd);
+        p.sendMessage(TextUtil.component("§a已以您的身份執行 ImageFrame 地圖繪指令：§f" + mapName));
+    }
+
+    public enum ImageExecuteMode {
+        NONE,
+        EXECUTE,
+        REPLACE
+    }
+
+    public static ImageExecuteMode parseImageExecuteMode(String raw) {
+        if (raw == null) return null;
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "true", "yes", "y", "1", "exec", "run" -> ImageExecuteMode.EXECUTE;
+            case "false", "no", "n", "0" -> ImageExecuteMode.NONE;
+            case "replace", "overwrite", "取代" -> ImageExecuteMode.REPLACE;
+            default -> null;
+        };
+    }
+
+    public static String buildImageFrameDeleteCommand(String mapName) {
+        return "/imageframe delete " + mapName;
+    }
+
+    public static String buildImageFrameReplaceCommand(String stopId, String dirParam) {
+        return "/train sign image " + stopId + " " + dirParam + " replace";
     }
 
     /** 依請求模式與玩家目前位置自動判定生圖方向（未明確指定時優先依月台位置切換去/回程） */
@@ -898,7 +992,13 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if ("update".equals(root) && "download".equals(sub) && sender.hasPermission("atrain.admin")) {
                 return filter(List.of("release", "beta", "auto"), args[2]);
             }
-            if ("sign".equals(root) && ("bind".equals(sub) || "refresh".equals(sub) || "image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
+            if ("sign".equals(root) && ("image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
+                List<String> suggestions = new ArrayList<>();
+                suggestions.add("auto");
+                suggestions.addAll(accessibleStopIds(sender, "sign"));
+                return filter(suggestions, args[2]);
+            }
+            if ("sign".equals(root) && ("bind".equals(sub) || "refresh".equals(sub)) && canUseSignCommand(sender)) {
                 return filter(accessibleStopIds(sender, "sign"), args[2]);
             }
             if ("station".equals(root) && List.of("public", "allow", "disallow", "fare", "english", "info").contains(sub)
@@ -921,7 +1021,10 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 return filter(List.of("auto", "forward", "return"), args[3]);
             }
             if ("sign".equals(root) && ("image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
-                return filter(List.of("auto", "forward", "return"), args[3]);
+                if (parseSignDirectionMode(args[2]) != null && plugin.getStopManager().getStop(args[2]) == null) {
+                    return filter(List.of("true", "false"), args[3]);
+                }
+                return filter(List.of("auto", "forward", "return", "true", "false"), args[3]);
             }
             if ("station".equals(root) && canUseStationCommand(sender)) {
                 return switch (sub) {
@@ -940,6 +1043,9 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             return List.of();
         }
 
+        if (args.length == 5 && "sign".equals(root) && ("image".equals(sub) || "svg".equals(sub)) && canUseSignCommand(sender)) {
+            return filter(List.of("true", "false"), args[4]);
+        }
         if (args.length == 5 && (("station".equals(root) && "fare".equals(sub) && canUseStationCommand(sender))
                 || ("line".equals(root) && "fare".equals(sub)
                 && (sender.hasPermission("atrain.station.edit") || sender.hasPermission("atrain.admin"))))) {

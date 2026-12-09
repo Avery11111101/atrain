@@ -13,6 +13,7 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 public class TrainCommandSignImageTest {
 
@@ -50,6 +51,24 @@ public class TrainCommandSignImageTest {
         assertEquals(
                 "/imageframe create stop_7da05065_return http://0.0.0.0:8765/sign/stop_7da05065.png?dir=return 3 2 combined",
                 cmd
+        );
+    }
+
+    @Test
+    @DisplayName("應正確解析自動執行參數並組合刪除與取代指令")
+    void testExecuteModeAndReplaceDeleteCommands() {
+        assertEquals(TrainCommand.ImageExecuteMode.EXECUTE, TrainCommand.parseImageExecuteMode("true"));
+        assertEquals(TrainCommand.ImageExecuteMode.NONE, TrainCommand.parseImageExecuteMode("false"));
+        assertEquals(TrainCommand.ImageExecuteMode.REPLACE, TrainCommand.parseImageExecuteMode("replace"));
+        assertNull(TrainCommand.parseImageExecuteMode("invalid"));
+
+        assertEquals(
+                "/imageframe delete stop_7da05065_forward",
+                TrainCommand.buildImageFrameDeleteCommand("stop_7da05065_forward")
+        );
+        assertEquals(
+                "/train sign image stop_7da05065 forward replace",
+                TrainCommand.buildImageFrameReplaceCommand("stop_7da05065", "forward")
         );
     }
 
