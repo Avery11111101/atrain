@@ -332,14 +332,7 @@ public final class CinematicTransitTask {
         recordPassengersLastStop(currentStop);
 
         int defaultSec = plugin.getConfigManager().getDefaultSegmentSeconds();
-        int seconds = currentStop.getTravelSecondsToNext(lineId, -1);
-        if (seconds <= 0 && direction == TravelDirection.REVERSE) {
-            // 回程時若當前站未設定，對稱繼承目標站點（去程起點）的行駛秒數
-            seconds = target.getTravelSecondsToNext(lineId, -1);
-        }
-        if (seconds <= 0) {
-            seconds = defaultSec;
-        }
+        int seconds = resolveSegmentTravelSeconds(currentStop, target, lineId, direction, defaultSec);
         moveTicks = Math.max(20, seconds * 20);
         moveElapsed = 0;
         targetStopName = target.getDisplayName();
@@ -686,5 +679,19 @@ public final class CinematicTransitTask {
         for (Player p : getOnlinePassengers()) {
             TextUtil.send(p, plugin.getLanguageManager().get(p, key, ph));
         }
+    }
+
+    /**
+     * 解析區間行駛秒數：
+     * <ul>
+     *   <li>去程（FORWARD）：區間設定儲存在起點站 {@code currentStop}。</li>
+     *   <li>回程（REVERSE）：區間設定儲存在該區間去程起點站 {@code target}，避免誤讀 {@code currentStop} 往去程下一站的秒數。</li>
+     * </ul>
+     */
+    static int resolveSegmentTravelSeconds(Stop currentStop, Stop target, String lineId,
+                                           TravelDirection direction, int defaultSec) {
+        Stop segmentOwner = (direction == TravelDirection.REVERSE) ? target : currentStop;
+        int seconds = segmentOwner != null ? segmentOwner.getTravelSecondsToNext(lineId, -1) : -1;
+        return seconds > 0 ? seconds : defaultSec;
     }
 }
