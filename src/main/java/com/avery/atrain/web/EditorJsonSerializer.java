@@ -1,15 +1,18 @@
 package com.avery.atrain.web;
 
 import com.avery.atrain.AtrainPlugin;
+import com.avery.atrain.manager.RouteManager;
 import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.SignboardSettings;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.web.SvgMapGenerator.StationNode;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,6 +35,8 @@ public final class EditorJsonSerializer {
                 .append(",\"title\":").append(jsonStr(title))
                 .append(",\"settings\":{");
 
+        boolean cinematicTransit = plugin == null || plugin.getConfigManager() == null
+                || plugin.getConfigManager().isCinematicTransitEnabled();
         boolean countdown = plugin != null && plugin.getConfigManager() != null
                 && plugin.getConfigManager().isCinematicCountdownEnabled();
         boolean hangRail = plugin != null && plugin.getConfigManager() != null
@@ -39,22 +44,27 @@ public final class EditorJsonSerializer {
         int defaultSegSec = (plugin != null && plugin.getConfigManager() != null)
                 ? plugin.getConfigManager().getDefaultSegmentSeconds()
                 : 30;
-        sb.append("\"cinematicCountdown\":").append(countdown)
+        sb.append("\"cinematicTransit\":").append(cinematicTransit)
+                .append(",\"cinematicCountdown\":").append(countdown)
                 .append(",\"hangRailEnabled\":").append(hangRail)
                 .append(",\"defaultSegmentSeconds\":").append(defaultSegSec)
                 .append("}");
 
         sb.append(",\"stops\":[");
         List<StationNode> nodes = snapshot.nodes();
+        Map<String, StationNode> nodeById = new HashMap<>();
         for (int i = 0; i < nodes.size(); i++) {
+            StationNode node = nodes.get(i);
+            nodeById.put(node.stop().getId(), node);
             if (i > 0) sb.append(',');
-            appendStopJson(sb, nodes.get(i));
+            appendStopJson(sb, node);
         }
         sb.append("],\"lines\":[");
         List<Line> lines = snapshot.lines();
+        RouteManager routeManager = plugin != null ? plugin.getRouteManager() : null;
         for (int i = 0; i < lines.size(); i++) {
             if (i > 0) sb.append(',');
-            appendLineJson(sb, lines.get(i));
+            appendLineJson(sb, lines.get(i), nodeById, routeManager);
         }
         sb.append("]}");
         return sb.toString();
@@ -67,6 +77,9 @@ public final class EditorJsonSerializer {
                 .append(",\"displayName\":").append(jsonStr(s.getDisplayName()))
                 .append(",\"englishName\":").append(jsonStr(s.getEnglishName()))
                 .append(",\"world\":").append(jsonStr(node.world()))
+                .append(",\"x\":").append(String.format(Locale.ROOT, "%.2f", node.x()))
+                .append(",\"y\":").append(String.format(Locale.ROOT, "%.2f", node.y()))
+                .append(",\"z\":").append(String.format(Locale.ROOT, "%.2f", node.z()))
                 .append(",\"coords\":").append(jsonStr(String.format(Locale.ROOT, "%.0f, %.0f, %.0f", node.x(), node.y(), node.z())))
                 .append(",\"dwellSeconds\":").append(String.format(Locale.ROOT, "%.1f", s.getDwellTimeTicks() / 20.0))
                 .append(",\"infoPrev\":").append(jsonStr(s.getInfoPrev()))
@@ -151,7 +164,12 @@ public final class EditorJsonSerializer {
                 .append('}');
     }
 
-    private static void appendLineJson(StringBuilder sb, Line line) {
+    private static void appendLineJson(
+            StringBuilder sb,
+            Line line,
+            Map<String, StationNode> nodeById,
+            RouteManager routeManager
+    ) {
         sb.append("{\"id\":").append(jsonStr(line.getId()))
                 .append(",\"displayName\":").append(jsonStr(line.getDisplayName()))
                 .append(",\"color\":").append(jsonStr(line.getColor()))
@@ -166,7 +184,50 @@ public final class EditorJsonSerializer {
                 sb.append(jsonStr(ids.get(i)));
             }
         }
+        sb.append("],\"segmentDistances\":[");
+        int segCount = line.getSegmentCount();
+        for (int i = 0; i < segCount; i++) {
+            if (i > 0) sb.append(',');
+            String fromId = line.getSegmentFromStopId(i);
+            String toId = line.getSegmentToStopId(i);
+            double dist = computeSegmentDistance(fromId, toId, nodeById, routeManager);
+            sb.append(String.format(Locale.ROOT, "%.1f", dist));
+        }
         sb.append("]}");
+    }
+
+    /**
+     * 計算區間距離（優先累加已錄製軌道點距離，否則取兩站座標 3D 直線距離）。
+     */
+    private static double computeSegmentDistance(
+            String fromId,
+            String toId,
+            Map<String, StationNode> nodeById,
+            RouteManager routeManager
+    ) {
+        if (fromId == null || toId == null) return 0.0;
+        if (routeManager != null) {
+            List<Location> pts = routeManager.getRouteLocations(fromId, toId);
+            if (pts != null && pts.size() >= 2) {
+                double sum = 0.0;
+                for (int i = 1; i < pts.size(); i++) {
+                    Location a = pts.get(i - 1);
+                    Location b = pts.get(i);
+                    if (a.getWorld() != null && a.getWorld().equals(b.getWorld())) {
+                        sum += a.distance(b);
+                    }
+                }
+                if (sum > 0.0) return sum;
+            }
+        }
+        StationNode a = nodeById.get(fromId);
+        StationNode b = nodeById.get(toId);
+        if (a == null || b == null) return 0.0;
+        if (a.world() != null && b.world() != null && !a.world().equals(b.world())) return 0.0;
+        double dx = b.x() - a.x();
+        double dy = b.y() - a.y();
+        double dz = b.z() - a.z();
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
     private static String resolvePlayerDisplay(UUID uuid) {

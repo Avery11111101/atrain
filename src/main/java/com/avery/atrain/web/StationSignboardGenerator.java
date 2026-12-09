@@ -302,8 +302,6 @@ public class StationSignboardGenerator {
             platformLabel = stripColorCodes(platformOverride);
         } else if (profile.getPlatformLabel() != null) {
             platformLabel = stripColorCodes(profile.getPlatformLabel());
-        } else if (isReturn && !stop.getReturnGoldBlocks().isEmpty()) {
-            platformLabel = "第二月台";
         } else {
             platformLabel = "第一月台";
         }

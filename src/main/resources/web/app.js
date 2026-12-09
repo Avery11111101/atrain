@@ -273,7 +273,7 @@
 
     // 看板文字元件
     const textFields = [
-      ['platformLabel', '月台名稱', 'auto (去程第一月台 / 回程第二月台)'],
+      ['platformLabel', '月台名稱', 'auto (預設第一月台)'],
       ['stationName', '主站名覆寫', 'auto (使用站點顯示名稱)'],
       ['subtitle', '英文副標題覆寫', 'auto (使用英文站名，填 - 強制隱藏)'],
       ['leftStopText', '路線條左側文字', 'auto (依箭頭方向自動帶入)'],
@@ -588,12 +588,58 @@
     }, 120);
   }
 
-  // --- 路線與速度編輯器 ---
+  // --- 路線與區間時間編輯器 ---
   const lineFilterEl = document.getElementById('line-filter');
   const lineListEl = document.getElementById('line-list');
   const linePaneEl = document.getElementById('line-editor-pane');
 
   lineFilterEl.addEventListener('input', renderLineList);
+
+  function computeStopDistance(fromId, toId) {
+    const a = state.draftStops[fromId];
+    const b = state.draftStops[toId];
+    if (!a || !b) return 0;
+    if (a.world && b.world && a.world !== b.world) return 0;
+    if (typeof a.x !== 'number' || typeof b.x !== 'number') return 0;
+    return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  }
+
+  function getLineSegments(line) {
+    const stopIds = line.stopIds || [];
+    const n = stopIds.length;
+    if (n < 2) return [];
+    const count = line.circular ? n : n - 1;
+    const baseLine = (state.baseData?.lines || []).find(l => l.id === line.id);
+    const orderUnchanged = baseLine
+      && JSON.stringify(baseLine.stopIds || []) === JSON.stringify(stopIds)
+      && Boolean(baseLine.circular) === Boolean(line.circular);
+
+    const segments = [];
+    for (let i = 0; i < count; i++) {
+      const fromId = stopIds[i];
+      const toId = stopIds[(i + 1) % n];
+      let distance = 0;
+      if (orderUnchanged && Array.isArray(line.segmentDistances) && typeof line.segmentDistances[i] === 'number' && line.segmentDistances[i] > 0) {
+        distance = line.segmentDistances[i];
+      } else {
+        distance = computeStopDistance(fromId, toId);
+      }
+      segments.push({ index: i, fromId, toId, distance });
+    }
+    return segments;
+  }
+
+  function setStopLineTravelSeconds(stopId, lineId, seconds) {
+    const stop = state.draftStops[stopId];
+    if (!stop) return;
+    if (!stop.travelSeconds) stop.travelSeconds = {};
+    if (!seconds || isNaN(seconds) || seconds <= 0) {
+      delete stop.travelSeconds[lineId];
+    } else {
+      stop.travelSeconds[lineId] = Math.round(seconds);
+    }
+    markStopDirty(stopId);
+  }
 
   function renderLineList() {
     const q = lineFilterEl.value.trim().toLowerCase();
@@ -605,7 +651,7 @@
       const li = document.createElement('li');
       li.className = 'entity-item' + (state.selectedLineId === line.id ? ' active' : '');
       const left = el('span', { class: 'entity-name' }, (state.dirtyLines.has(line.id) ? '● ' : '') + (line.displayName || line.id));
-      const right = el('span', { class: 'entity-sub' }, `${line.maxSpeed} | ${line.id}`);
+      const right = el('span', { class: 'entity-sub' }, `${(line.stopIds || []).length} 站 | ${line.id}`);
       li.append(left, right);
       li.addEventListener('click', () => {
         state.selectedLineId = line.id;
@@ -667,8 +713,12 @@
         markLineDirty(line.id);
       }
     });
-    speedWrap.append(speedInp, el('span', { class: 'muted' }, '格/tick (預設 0.35，整條路線速度)'));
-    addFormRow(table, '路線最高速度', speedWrap);
+    const isCinematic = state.draftSettings?.cinematicTransit !== false;
+    const speedHint = isCinematic
+      ? '格/tick（僅傳統物理模式用；目前為平滑導引模式，請改用下方區間行駛秒數）'
+      : '格/tick (預設 0.35，傳統物理模式整條路線速度)';
+    speedWrap.append(speedInp, el('span', { class: 'muted' }, speedHint));
+    addFormRow(table, '傳統物理速度', speedWrap);
 
     const circWrap = el('div', { class: 'field-inline' });
     const circSel = el('select');
@@ -704,6 +754,100 @@
     addFormRow(table, '批次套用路線票價', bfWrap);
 
     linePaneEl.appendChild(table);
+
+    // 段間行駛秒數管理（某段到某段 / 整條線統一 / 依區間長度比例換算）
+    const segments = getLineSegments(line);
+    const defSec = state.baseData?.settings?.defaultSegmentSeconds || 30;
+    linePaneEl.appendChild(el('div', { class: 'section-head' }, '段間行駛秒數設定'));
+    if (segments.length === 0) {
+      linePaneEl.appendChild(el('div', { class: 'muted' }, '至少需要 2 個站點才能設定區間行駛時間。'));
+    } else {
+      const segToolTable = el('table', { class: 'form-table' });
+
+      // 1. 整條線統一時間
+      const uniWrap = el('div', { class: 'field-inline' });
+      const uniInp = el('input', { type: 'number', min: '0', step: '1', placeholder: `留空 = auto (${defSec}s)` });
+      const uniBtn = el('button', { type: 'button', class: 'btn-primary' }, '套用至全線各段');
+      uniBtn.addEventListener('click', () => {
+        const val = parseInt(uniInp.value, 10);
+        const targetSec = (!uniInp.value || isNaN(val) || val <= 0) ? 0 : val;
+        segments.forEach(seg => setStopLineTravelSeconds(seg.fromId, line.id, targetSec));
+        renderLineEditor();
+      });
+      uniWrap.append(uniInp, el('span', { class: 'muted' }, '秒'), uniBtn);
+      addFormRow(segToolTable, '整條線統一時間', uniWrap);
+
+      // 2. 以某區間為基準依長度比例換算
+      const ratioWrap = el('div', { class: 'field-inline' });
+      const refSel = el('select');
+      segments.forEach(seg => {
+        const fName = state.draftStops[seg.fromId]?.displayName || seg.fromId;
+        const tName = state.draftStops[seg.toId]?.displayName || seg.toId;
+        const distTxt = seg.distance > 0 ? `${seg.distance.toFixed(1)} 格` : '無距離';
+        refSel.appendChild(el('option', { value: String(seg.index) }, `#${seg.index + 1} ${fName} → ${tName} (${distTxt})`));
+      });
+      const getCurrentSegSec = (seg) => {
+        const s = state.draftStops[seg.fromId];
+        return (s?.travelSeconds && s.travelSeconds[line.id] > 0) ? s.travelSeconds[line.id] : defSec;
+      };
+      const refSecInp = el('input', { type: 'number', min: '1', step: '1', value: String(getCurrentSegSec(segments[0])) });
+      refSel.addEventListener('change', () => {
+        const seg = segments[parseInt(refSel.value, 10)];
+        if (seg) refSecInp.value = String(getCurrentSegSec(seg));
+      });
+      const ratioBtn = el('button', { type: 'button', class: 'btn-primary' }, '依長度比例換算全線');
+      const ratioMsg = el('span', { class: 'muted' }, '');
+      ratioBtn.addEventListener('click', () => {
+        const refSeg = segments[parseInt(refSel.value, 10)];
+        const refSec = parseInt(refSecInp.value, 10);
+        if (!refSeg || refSeg.distance <= 0) {
+          ratioMsg.textContent = '基準區間缺少距離資料，無法換算';
+          return;
+        }
+        if (isNaN(refSec) || refSec <= 0) {
+          ratioMsg.textContent = '基準秒數須大於 0';
+          return;
+        }
+        let updated = 0;
+        segments.forEach(seg => {
+          if (seg.distance > 0) {
+            const calc = Math.max(1, Math.round(refSec * (seg.distance / refSeg.distance)));
+            setStopLineTravelSeconds(seg.fromId, line.id, calc);
+            updated++;
+          }
+        });
+        renderLineEditor();
+        showToast(`已依基準區間長度比例換算並套用 ${updated} 段行駛時間`);
+      });
+      ratioWrap.append(refSel, el('span', { class: 'muted' }, '基準秒數:'), refSecInp, el('span', { class: 'muted' }, '秒'), ratioBtn, ratioMsg);
+      addFormRow(segToolTable, '依長度比例換算', ratioWrap);
+
+      linePaneEl.appendChild(segToolTable);
+
+      // 3. 個別區間調整列表
+      const segUl = el('ul', { class: 'order-list' });
+      segments.forEach(seg => {
+        const fStop = state.draftStops[seg.fromId];
+        const tStop = state.draftStops[seg.toId];
+        const fName = fStop?.displayName || seg.fromId;
+        const tName = tStop?.displayName || seg.toId;
+        const distTxt = seg.distance > 0 ? `${seg.distance.toFixed(1)} 格` : '距離未知';
+        const row = el('li', { class: 'order-row' });
+        row.appendChild(el('span', null, `#${seg.index + 1} ${fName} → ${tName} (${distTxt})`));
+        const acts = el('div', { class: 'field-inline' });
+        const curVal = fStop?.travelSeconds?.[line.id] || '';
+        const secInp = el('input', { type: 'number', min: '0', step: '1', placeholder: `auto (${defSec}s)`, value: curVal });
+        secInp.addEventListener('input', () => {
+          const val = parseInt(secInp.value, 10);
+          setStopLineTravelSeconds(seg.fromId, line.id, (!secInp.value || isNaN(val) || val <= 0) ? 0 : val);
+        });
+        acts.append(secInp, el('span', { class: 'muted' }, '秒'));
+        row.appendChild(acts);
+        segUl.appendChild(row);
+      });
+      linePaneEl.appendChild(segUl);
+      linePaneEl.appendChild(el('div', { class: 'muted' }, '提示：若回程未個別設定，系統會自動對稱套用同一區間的行駛秒數。'));
+    }
 
     // 站點順序與增刪
     linePaneEl.appendChild(el('div', { class: 'section-head' }, '沿線站點順序'));

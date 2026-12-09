@@ -150,6 +150,8 @@ public class WebEditorTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, stateRes.statusCode());
             assertTrue(stateRes.body().contains("\"maxSpeed\":0.75"));
+            assertTrue(stateRes.body().contains("\"cinematicTransit\":true"));
+            assertTrue(stateRes.body().contains("\"segmentDistances\":[50.0]"));
             assertTrue(stateRes.body().contains("阿爾法站"));
 
             // 即時看板預覽 POST

@@ -89,18 +89,22 @@ public class StationSignboardGeneratorTest {
         assertTrue(customFontSvg.contains("'Noto Sans TC'"));
         assertFalse(customFontSvg.contains("alert(1)"));
 
-        // 回程（有獨立回程金磚 -> 第二月台）
+        // 回程（不管去回程，未覆寫時預設皆為第一月台）
         var returnData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.RETURN, null, null);
-        assertEquals("第二月台", returnData.platformLabel());
+        assertEquals("第一月台", returnData.platformLabel());
         assertEquals("NOOB車站", returnData.directionTarget());
         assertEquals("巖林站", returnData.prevStopName());
         assertEquals("紅土大陸站", returnData.nextStopName());
 
         String returnSvg = generator.generateSvg(returnData);
         parseXml(returnSvg);
-        assertTrue(returnSvg.contains("第二月台"));
+        assertTrue(returnSvg.contains("第一月台"));
         assertTrue(returnSvg.contains("巖林站"));
         assertTrue(returnSvg.contains("紅土大陸站"));
+
+        // 明確覆寫月台名稱時應可自訂為第二月台
+        var overridePlatformData = generator.resolveDataOffline(s3, line, stopMap, SignDirectionMode.RETURN, "第二月台", null);
+        assertEquals("第二月台", overridePlatformData.platformLabel());
     }
 
     @Test
