@@ -16,9 +16,14 @@ atrain is a Minecraft Paper train and minecart station plugin designed for railw
 
 ## Screenshots
 
-- **In-game 2x3 Map Art Station Signboard (with ImageFrame)**: `docx/images/signboard-ingame-2x3.png`
-- **Smooth Guided Transit with Live ActionBar ETA**: `docx/images/transit-actionbar-ride.png`
-- **Web Editor: Real-Time Per-Station SVG Signboard Customization**: `docx/images/web-editor-signboard.png`
+### In-game 2x3 Map Art Station Signboard (with ImageFrame)
+![Sky City 2x3 Station Signboard](https://raw.githubusercontent.com/Avery11111101/atrain/main/docx/images/signboard-ingame-2x3.png)
+
+### Smooth Guided Transit with Live ActionBar ETA
+![Smooth Guided Transit Ride](https://raw.githubusercontent.com/Avery11111101/atrain/main/docx/images/transit-actionbar-ride.png)
+
+### Web Editor: Real-Time Per-Station SVG Signboard Customization
+![Web Editor Station Signboard](https://raw.githubusercontent.com/Avery11111101/atrain/main/docx/images/web-editor-signboard.png)
 
 ---
 
@@ -131,7 +136,9 @@ Use LuckPerms or similar to grant `atrain.cart.spawn` to regular players if need
 
 ## Links
 
-- Command Wiki: see `docx/指令教學Wiki.md`
-- Player & Admin Guide: see `docx/玩家教學.md`
-- Full documentation & config: see project `README.md`
-- Changelog: see `docx/更新日誌.md`
+- [GitHub Wiki](https://github.com/Avery11111101/atrain/wiki)
+- [Command Reference (Wiki)](https://github.com/Avery11111101/atrain/wiki/Commands)
+- [Quick Start & Player Guide (Wiki)](https://github.com/Avery11111101/atrain/wiki/Quick-Start)
+- [Web Editor & Signboards (Wiki)](https://github.com/Avery11111101/atrain/wiki/Web-Editor-and-Signboards)
+- [GitHub Repository](https://github.com/Avery11111101/atrain)
+- [Releases & Changelog](https://github.com/Avery11111101/atrain/releases)

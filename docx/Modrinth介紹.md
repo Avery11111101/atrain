@@ -16,9 +16,14 @@ atrain 是一款專為 Minecraft Paper 伺服器設計的火車與礦車站點�
 
 ## 實機與介面預覽
 
-- **月台 2×3 地圖繪車站看板（搭配 ImageFrame）**：`docx/images/signboard-ingame-2x3.png`
-- **平滑導引乘車與即時到站倒數**：`docx/images/transit-actionbar-ride.png`
-- **網頁編輯面板：站點專屬 SVG 看板全元件即時編輯**：`docx/images/web-editor-signboard.png`
+### 月台 2×3 地圖繪車站看板（搭配 ImageFrame）
+![天空之城 2×3 車站看板](https://raw.githubusercontent.com/Avery11111101/atrain/main/docx/images/signboard-ingame-2x3.png)
+
+### 平滑導引乘車與即時到站倒數
+![平滑導引乘車與到站倒數](https://raw.githubusercontent.com/Avery11111101/atrain/main/docx/images/transit-actionbar-ride.png)
+
+### 網頁編輯面板：站點專屬 SVG 看板全元件即時編輯
+![網頁編輯面板站點看板編輯](https://raw.githubusercontent.com/Avery11111101/atrain/main/docx/images/web-editor-signboard.png)
 
 ---
 
@@ -131,7 +136,9 @@ atrain 是一款專為 Minecraft Paper 伺服器設計的火車與礦車站點�
 
 ## 相關連結
 
-- 指令教學 Wiki：見 `docx/指令教學Wiki.md`
-- 玩家與服主教學：見 `docx/玩家教學.md`
-- 完整說明與設定：見專案 `README.md`
-- 版本更新紀錄：見 `docx/更新日誌.md`
+- [GitHub Wiki 首頁](https://github.com/Avery11111101/atrain/wiki)
+- [完整指令手冊（Wiki）](https://github.com/Avery11111101/atrain/wiki/Commands)
+- [快速上手與玩家指南（Wiki）](https://github.com/Avery11111101/atrain/wiki/Quick-Start)
+- [網頁編輯器與車站看板教學（Wiki）](https://github.com/Avery11111101/atrain/wiki/Web-Editor-and-Signboards)
+- [GitHub 專案與原始碼](https://github.com/Avery11111101/atrain)
+- [版本更新紀錄（Releases）](https://github.com/Avery11111101/atrain/releases)

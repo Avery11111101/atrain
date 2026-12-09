@@ -165,9 +165,11 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 
 完整版本紀錄見 [docx/更新日誌.md](docx/更新日誌.md)。
 
-## 玩家教學
+## 玩家教學與 Wiki
 
-完整搭車與建站說明見 [docx/玩家教學.md](docx/玩家教學.md)，完整指令手冊見 [docx/指令教學Wiki.md](docx/指令教學Wiki.md)。遊戲內亦可 `/train gui` → 教學指南。
+- **線上 GitHub Wiki**：[atrain 官方 Wiki](https://github.com/Avery11111101/atrain/wiki)（包含 [快速上手](https://github.com/Avery11111101/atrain/wiki/Quick-Start)、[完整指令手冊](https://github.com/Avery11111101/atrain/wiki/Commands)、[網頁編輯器與車站看板](https://github.com/Avery11111101/atrain/wiki/Web-Editor-and-Signboards)、[權限與設定檔](https://github.com/Avery11111101/atrain/wiki/Permissions-and-Config)）
+- **倉庫內文件**：[docx/玩家教學.md](docx/玩家教學.md)｜[docx/指令教學Wiki.md](docx/指令教學Wiki.md)
+- **遊戲內查詢**：執行 `/train gui` → 點選「教學指南」
 
 ## 字型出處與授權聲明（SIL OFL 1.1）
 
