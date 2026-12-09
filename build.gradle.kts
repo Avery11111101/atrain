@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "com.avery"
-version = "3.1.0"
+version = "3.3.0"
 
 
 java {
