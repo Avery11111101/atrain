@@ -61,7 +61,16 @@ public class SpeedBlockManager {
             yaml.set(path + ".ramp", sb.getRamp());
         }
         try {
-            yaml.save(file);
+            File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+            yaml.save(tmp);
+            try {
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             plugin.getLogger().severe("無法儲存 speed_blocks.yml: " + e.getMessage());
         }
@@ -96,8 +105,10 @@ public class SpeedBlockManager {
     }
 
     public void set(Block block, double speed, int ramp) {
+        double safeSpeed = Double.isFinite(speed) ? Math.max(0.05, Math.min(speed, 2.0)) : 0.4;
+        int safeRamp = Math.max(0, Math.min(ramp, 20));
         SpeedBlock sb = new SpeedBlock(block.getWorld().getName(),
-                block.getX(), block.getY(), block.getZ(), speed, ramp);
+                block.getX(), block.getY(), block.getZ(), safeSpeed, safeRamp);
         blocks.put(sb.key(), sb);
         save();
     }

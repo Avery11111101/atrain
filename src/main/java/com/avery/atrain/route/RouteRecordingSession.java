@@ -115,6 +115,11 @@ public final class RouteRecordingSession {
 
     void end() {
         ended = true;
+        if (cart != null && cart.isValid()) {
+            cart.eject();
+            cart.remove();
+        }
+        cart = null;
     }
 
     void saveCurrentSegmentAndFinish() {

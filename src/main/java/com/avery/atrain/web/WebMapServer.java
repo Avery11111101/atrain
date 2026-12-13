@@ -12,6 +12,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 
 import java.io.IOException;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
@@ -54,6 +56,7 @@ public class WebMapServer {
     private final Object lifecycleLock = new Object();
     private final Object cacheLock = new Object();
     private final Semaphore requestSemaphore = new Semaphore(MAX_CONCURRENT_REQUESTS);
+    private final Semaphore postSemaphore = new Semaphore(4);
 
     private volatile HttpServer server;
     private volatile ExecutorService executor;
@@ -202,12 +205,13 @@ public class WebMapServer {
 
     private void dispatch(HttpExchange exchange, ExchangeHandler handler, boolean keepRequestBody) throws IOException {
         boolean acquired = false;
+        Semaphore targetSemaphore = keepRequestBody ? postSemaphore : requestSemaphore;
         try {
             if (!keepRequestBody) {
                 drainAndCloseRequestBody(exchange);
             }
             try {
-                acquired = requestSemaphore.tryAcquire(2, TimeUnit.SECONDS);
+                acquired = targetSemaphore.tryAcquire(2, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -225,7 +229,7 @@ public class WebMapServer {
             } catch (Throwable ignored) {}
         } finally {
             if (acquired) {
-                requestSemaphore.release();
+                targetSemaphore.release();
             }
         }
     }
@@ -477,6 +481,11 @@ public class WebMapServer {
             sendText(exchange, 405, "text/plain; charset=utf-8", "405 Method Not Allowed");
             return;
         }
+        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("application/json")) {
+            sendText(exchange, 415, "application/json; charset=utf-8", "{\"error\":\"Content-Type 必須為 application/json\"}");
+            return;
+        }
         String body = readRequestBody(exchange);
         if (body == null) {
             sendText(exchange, 413, "application/json; charset=utf-8", "{\"error\":\"請求內容過大\"}");
@@ -492,6 +501,8 @@ public class WebMapServer {
                     + ",\"command\":" + jsonStr(command)
                     + ",\"expiresInSeconds\":" + expiresSec + "}";
             sendText(exchange, 200, "application/json; charset=utf-8", resp);
+        } catch (IllegalStateException e) {
+            sendText(exchange, 429, "application/json; charset=utf-8", "{\"error\":" + jsonStr(e.getMessage()) + "}");
         } catch (IllegalArgumentException e) {
             sendText(exchange, 400, "application/json; charset=utf-8", "{\"error\":" + jsonStr(e.getMessage()) + "}");
         }
@@ -581,7 +592,7 @@ public class WebMapServer {
         }
     }
 
-    private WebEditorManager getEditorManager() {
+    WebEditorManager getEditorManager() {
         if (plugin != null && plugin.getWebEditorManager() != null) {
             return plugin.getWebEditorManager();
         }
@@ -722,6 +733,7 @@ public class WebMapServer {
     ) {
         List<StationNode> nodes = new ArrayList<>();
         Set<String> visibleStopIds = new LinkedHashSet<>();
+        Map<UUID, String> playerNames = new HashMap<>();
         if (stops != null) {
             for (Stop src : stops) {
                 if (src == null || src.getId() == null) continue;
@@ -731,6 +743,17 @@ public class WebMapServer {
                 Stop copy = copyStop(src);
                 nodes.add(new StationNode(copy, coord.world(), coord.x(), coord.y(), coord.z()));
                 visibleStopIds.add(copy.getId());
+                if (Bukkit.getServer() != null) {
+                    for (UUID uuid : copy.getAllowedPlayers()) {
+                        if (uuid != null && !playerNames.containsKey(uuid)) {
+                            OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);
+                            String name = op.getName();
+                            if (name != null && !name.isBlank()) {
+                                playerNames.put(uuid, name);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -760,7 +783,7 @@ public class WebMapServer {
                 }
             }
         }
-        return new MapSnapshot(snapshotVersion, List.copyOf(nodes), List.copyOf(lines), Map.copyOf(routes), false);
+        return new MapSnapshot(snapshotVersion, List.copyOf(nodes), List.copyOf(lines), Map.copyOf(routes), Map.copyOf(playerNames), false);
     }
 
     void preloadSnapshotForTest(
@@ -985,14 +1008,25 @@ public class WebMapServer {
             List<StationNode> nodes,
             List<Line> lines,
             Map<String, List<RoutePoint>> routes,
+            Map<UUID, String> playerNames,
             boolean fallback
     ) {
+        MapSnapshot(
+                long version,
+                List<StationNode> nodes,
+                List<Line> lines,
+                Map<String, List<RoutePoint>> routes,
+                boolean fallback
+        ) {
+            this(version, nodes, lines, routes, Collections.emptyMap(), fallback);
+        }
+
         static MapSnapshot empty(long version) {
-            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), false);
+            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), false);
         }
 
         static MapSnapshot fallbackEmpty(long version) {
-            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), true);
+            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), true);
         }
 
         static String routeKey(String fromId, String toId) {

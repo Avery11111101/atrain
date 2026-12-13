@@ -22,7 +22,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:26.3.build.+")
+    compileOnly("io.papermc.paper:paper-api:26.4.build.+")
     compileOnly("de.bluecolored:bluemap-api:2.7.3")
     compileOnly("ac.grim.grimac:GrimAPI:1.6.0.9") // Ensure API exists
     compileOnly("com.github.MilkBowl:VaultAPI:1.7.1") {
@@ -30,7 +30,7 @@ dependencies {
     }
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testImplementation("de.bluecolored:bluemap-api:2.7.3")
-    testImplementation("io.papermc.paper:paper-api:26.3.build.+")
+    testImplementation("io.papermc.paper:paper-api:26.4.build.+")
     testImplementation("com.github.MilkBowl:VaultAPI:1.7.1") {
         exclude(group = "org.bukkit", module = "bukkit")
     }

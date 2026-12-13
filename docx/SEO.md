@@ -10,11 +10,11 @@
 
 ### 繁中（建議）
 
-atrain 是 Minecraft Paper 26.3+ 火車與礦車站點插件，金磚零指令建站，內建線上 SVG 路網圖與網頁編輯面板、2×3 車站看板、私人車站與 Vault 票價、多玩家列車編組與平滑導引，適合鐵道 RPG 與生存伺服器
+atrain 是 Minecraft Paper 26.3 / 26.4+ 火車與礦車站點插件，金磚零指令建站，內建線上 SVG 路網圖與網頁編輯面板、2×3 車站看板、私人車站與 Vault 票價、多玩家列車編組與平滑導引，適合鐵道 RPG 與生存伺服器
 
 ### 英文（建議）
 
-atrain is a Minecraft Paper 26.3+ train and station plugin with zero command gold block stations built-in SVG web map and editor 2x3 station signboards Vault fares multi-player train coupling and smooth guided transit for railway RPG servers
+atrain is a Minecraft Paper 26.3 / 26.4+ train and station plugin with zero command gold block stations built-in SVG web map and editor 2x3 station signboards Vault fares multi-player train coupling and smooth guided transit for railway RPG servers
 
 ---
 

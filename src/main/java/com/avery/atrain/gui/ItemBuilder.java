@@ -40,7 +40,7 @@ public class ItemBuilder {
     }
 
     public ItemStack build() {
-        ItemStack item = new ItemStack(material);
+        ItemStack item = ItemStack.of(material);
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
             if (name != null) meta.displayName(com.avery.atrain.util.TextUtil.component(name));

@@ -47,10 +47,10 @@ public final class RailPathSampler {
             }
         }
         if (raw == null || raw.size() < 2) {
-            raw = bfsAlongRails(start, end, 100000);
+            raw = bfsAlongRails(start, end, 4096);
         }
         if (raw == null || raw.size() < 2) {
-            raw = walkTowardTarget(start, end, 100000);
+            raw = walkTowardTarget(start, end, 4096);
         }
         if (raw == null || raw.size() < 2) {
             raw = List.of(start, end);
@@ -824,6 +824,7 @@ public final class RailPathSampler {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     if (Math.abs(dx) + Math.abs(dz) > 1) continue;
+                    if (!rail.getWorld().isChunkLoaded((rail.getX() + dx) >> 4, (rail.getZ() + dz) >> 4)) continue;
                     Block rel = rail.getRelative(dx, dy, dz);
                     if (RailUtil.isRailMaterial(rel.getType()) && !rel.equals(rail)) {
                         out.add(rel);
