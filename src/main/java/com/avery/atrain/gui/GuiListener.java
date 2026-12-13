@@ -23,7 +23,10 @@ import java.util.Map;
 
 public class GuiListener implements Listener {
 
+    private static final long SHARE_COOLDOWN_MS = 10_000L;
+
     private final AtrainPlugin plugin;
+    private final Map<java.util.UUID, Long> lastShareMs = new java.util.concurrent.ConcurrentHashMap<>();
 
     public GuiListener(AtrainPlugin plugin) {
         this.plugin = plugin;
@@ -1299,6 +1302,12 @@ public class GuiListener implements Listener {
                 player.closeInventory();
             }
         } else if (slot == 40) { // 📢 分享至聊天室
+            long nowMs = System.currentTimeMillis();
+            Long prevMs = lastShareMs.get(player.getUniqueId());
+            if (prevMs != null && nowMs - prevMs < SHARE_COOLDOWN_MS) {
+                TextUtil.send(player, "§e⏳ 分享冷卻中，請稍候再試。");
+                return;
+            }
             if (originId != null && destId != null) {
                 if (!canAccessStopOrDeny(player, originId) || !canAccessStopOrDeny(player, destId)) {
                     player.closeInventory();
@@ -1306,14 +1315,17 @@ public class GuiListener implements Listener {
                 }
                 var plan = plugin.getRoutePlannerService().calculateRoute(originId, destId);
                 if (plan.found()) {
+                    lastShareMs.put(player.getUniqueId(), nowMs);
                     StringBuilder sb = new StringBuilder();
-                    sb.append("§6【火車路線指引】 §f").append(player.getName()).append(" §7分享了路線搭乘指引：\n");
-                    sb.append("§e起點: §f").append(plan.originStopName()).append(" §7➔ §e終點: §f").append(plan.destStopName());
+                    sb.append("§6【火車路線指引】 §f").append(TextUtil.escapePlain(player.getName())).append(" §7分享了路線搭乘指引：\n");
+                    sb.append("§e起點: §f").append(TextUtil.escapePlain(plan.originStopName()))
+                      .append(" §7➔ §e終點: §f").append(TextUtil.escapePlain(plan.destStopName()));
                     sb.append(" §7(共 ").append(plan.totalStops()).append(" 站, ").append(plan.totalTransfers()).append(" 次轉乘)\n");
                     for (int i = 0; i < plan.steps().size(); i++) {
                         var step = plan.steps().get(i);
-                        sb.append(" §7• 搭乘 ").append(step.lineColor()).append(step.lineDisplayName())
-                          .append(" §7由 §f").append(step.fromStopName()).append(" §7到 §f").append(step.toStopName());
+                        sb.append(" §7• 搭乘 ").append(step.lineColor()).append(TextUtil.escapePlain(step.lineDisplayName()))
+                          .append(" §7由 §f").append(TextUtil.escapePlain(step.fromStopName()))
+                          .append(" §7到 §f").append(TextUtil.escapePlain(step.toStopName()));
                         if (step.isTransferNext()) sb.append(" §e(轉乘)");
                         if (i < plan.steps().size() - 1) sb.append("\n");
                     }
