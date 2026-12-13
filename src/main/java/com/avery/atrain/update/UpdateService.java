@@ -12,15 +12,19 @@ import org.bukkit.command.CommandSender;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -37,6 +41,14 @@ public class UpdateService {
     private static final String REPO_NAME = "atrain";
     private static final String API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/releases?per_page=15";
     private static final long CACHE_TTL_MS = 3 * 60 * 1000L; // 3 分鐘快取
+    private static final int MAX_REDIRECTS = 5;
+    private static final long MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024; // 50 MB 上限
+    private static final Set<String> ALLOWED_DOWNLOAD_HOSTS = Set.of(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "github-releases.githubusercontent.com"
+    );
 
     private final AtrainPlugin plugin;
     private final AtomicBoolean isDownloading = new AtomicBoolean(false);
@@ -172,12 +184,12 @@ public class UpdateService {
             // 1. 顯示目前對應版本的詳細更新日誌
             if (catalog.currentVersionInfo() != null) {
                 var info = catalog.currentVersionInfo();
-                sender.sendMessage(TextUtil.colorize("<gray>發布標題: <white>" + info.name()));
+                sender.sendMessage(TextUtil.colorize("<gray>發布標題: <white>" + TextUtil.escapePlain(info.name())));
                 if (!info.publishedAt().isBlank()) {
-                    sender.sendMessage(TextUtil.colorize("<gray>發布時間: <white>" + info.publishedAt().replace("T", " ").replace("Z", " UTC")));
+                    sender.sendMessage(TextUtil.colorize("<gray>發布時間: <white>" + TextUtil.escapePlain(info.publishedAt().replace("T", " ").replace("Z", " UTC"))));
                 }
                 sender.sendMessage(TextUtil.colorize("<gray>版本類型: " + (info.isPrerelease() ? "<aqua>[搶先測試版 🧪]" : "<green>[正式穩定版 🌟]")));
-                sender.sendMessage(TextUtil.colorize("<gray>發布連結: <aqua>" + info.htmlUrl()));
+                sender.sendMessage(TextUtil.colorize("<gray>發布連結: <aqua>" + TextUtil.escapePlain(info.htmlUrl())));
                 sender.sendMessage(TextUtil.colorize("<gold>----- 本版更新日誌 -----"));
                 List<String> formattedNotes = MarkdownParser.parseMarkdownToMinecraft(info.body(), 15);
                 for (String noteLine : formattedNotes) {
@@ -193,10 +205,10 @@ public class UpdateService {
 
             sender.sendMessage(TextUtil.colorize(""));
             if (catalog.latestOfficial() != null) {
-                sender.sendMessage(TextUtil.colorize("<green>🌟 線上最新正式版: <yellow>" + catalog.latestOfficial().tagName() + " <gray>- " + catalog.latestOfficial().name()));
+                sender.sendMessage(TextUtil.colorize("<green>🌟 線上最新正式版: <yellow>" + TextUtil.escapePlain(catalog.latestOfficial().tagName()) + " <gray>- " + TextUtil.escapePlain(catalog.latestOfficial().name())));
             }
             if (catalog.latestBeta() != null) {
-                sender.sendMessage(TextUtil.colorize("<aqua>🧪 線上最新測試版: <yellow>" + catalog.latestBeta().tagName() + " <gray>- " + catalog.latestBeta().name()));
+                sender.sendMessage(TextUtil.colorize("<aqua>🧪 線上最新測試版: <yellow>" + TextUtil.escapePlain(catalog.latestBeta().tagName()) + " <gray>- " + TextUtil.escapePlain(catalog.latestBeta().name())));
             }
 
             if (hasOfficialUpdate || hasBetaUpdate) {
@@ -234,20 +246,20 @@ public class UpdateService {
                 if (catalog.latestOfficial() != null) {
                     var off = catalog.latestOfficial();
                     if (hasReleaseUpdate) {
-                        sender.sendMessage(TextUtil.colorize("<green>🌟 [最新正式穩定版] <gold>" + off.tagName() + " <gray>- <white>" + off.name()));
+                        sender.sendMessage(TextUtil.colorize("<green>🌟 [最新正式穩定版] <gold>" + TextUtil.escapePlain(off.tagName()) + " <gray>- <white>" + TextUtil.escapePlain(off.name())));
                         sender.sendMessage(TextUtil.colorize("  <yellow>👉 下載正式版: <gold>/train update download release"));
                     } else {
-                        sender.sendMessage(TextUtil.colorize("<gray>🌟 [最新正式穩定版] " + off.tagName() + " <green>(目前已是最新正式版)"));
+                        sender.sendMessage(TextUtil.colorize("<gray>🌟 [最新正式穩定版] " + TextUtil.escapePlain(off.tagName()) + " <green>(目前已是最新正式版)"));
                     }
                 }
 
                 if (catalog.latestBeta() != null) {
                     var beta = catalog.latestBeta();
                     if (hasBetaUpdate) {
-                        sender.sendMessage(TextUtil.colorize("<aqua>🧪 [最新搶先測試版] <gold>" + beta.tagName() + " <gray>- <white>" + beta.name()));
+                        sender.sendMessage(TextUtil.colorize("<aqua>🧪 [最新搶先測試版] <gold>" + TextUtil.escapePlain(beta.tagName()) + " <gray>- <white>" + TextUtil.escapePlain(beta.name())));
                         sender.sendMessage(TextUtil.colorize("  <yellow>👉 下載測試版: <gold>/train update download beta"));
                     } else {
-                        sender.sendMessage(TextUtil.colorize("<gray>🧪 [最新搶先測試版] " + beta.tagName() + " <dark_gray>(目前版本已等於或高於此測試版)"));
+                        sender.sendMessage(TextUtil.colorize("<gray>🧪 [最新搶先測試版] " + TextUtil.escapePlain(beta.tagName()) + " <dark_gray>(目前版本已等於或高於此測試版)"));
                     }
                 }
 
@@ -302,54 +314,60 @@ public class UpdateService {
             ReleaseInfo finalTarget = target;
 
             if (sender != null) Bukkit.getScheduler().runTask(plugin, () ->
-                    sender.sendMessage(TextUtil.colorize("<yellow>開始下載 <gold>" + finalTarget.tagName() + " <yellow>更新檔 (" + finalTarget.fileName() + ")...")));
+                    sender.sendMessage(TextUtil.colorize("<yellow>開始下載 <gold>" + TextUtil.escapePlain(finalTarget.tagName()) + " <yellow>更新檔 (" + TextUtil.escapePlain(finalTarget.fileName()) + ")...")));
 
             try {
-                var url = URI.create(downloadUrl).toURL();
-                var conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setRequestProperty("User-Agent", "atrain-Minecraft-Plugin/" + plugin.getPluginMeta().getVersion());
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(30000);
-
-                int status = conn.getResponseCode();
-                if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM || status == 307 || status == 308) {
-                    String newUrl = conn.getHeaderField("Location");
-                    conn = (HttpURLConnection) URI.create(newUrl).toURL().openConnection();
-                    conn.setRequestProperty("User-Agent", "atrain-Minecraft-Plugin/" + plugin.getPluginMeta().getVersion());
-                }
+                HttpURLConnection conn = openValidatedDownloadConnection(downloadUrl);
 
                 File pluginsFolder = plugin.getDataFolder().getParentFile();
                 if (pluginsFolder == null || !pluginsFolder.exists()) {
                     throw new IllegalStateException("無法定位 plugins 目錄！");
                 }
 
-                String targetFileName = finalTarget.fileName();
-                if (targetFileName == null || targetFileName.isBlank()) {
+                String rawFileName = finalTarget.fileName();
+                if (rawFileName == null || rawFileName.isBlank()) {
                     String cleanTag = finalTarget.tagName().startsWith("v") ? finalTarget.tagName().substring(1) : finalTarget.tagName();
-                    targetFileName = "atrain-" + cleanTag + ".jar";
+                    rawFileName = "atrain-" + cleanTag + ".jar";
+                }
+                String targetFileName = sanitizeJarFileName(rawFileName);
+                Path pluginsRoot = pluginsFolder.toPath().toAbsolutePath().normalize();
+                Path tempPath = pluginsRoot.resolve("." + targetFileName + ".part").normalize();
+                Path newJarPath = pluginsRoot.resolve(targetFileName).normalize();
+                if (!tempPath.startsWith(pluginsRoot) || !newJarPath.startsWith(pluginsRoot)) {
+                    throw new SecurityException("非法更新檔案路徑！");
                 }
 
                 // 暫存下載檔
-                File tempFile = new File(pluginsFolder, "." + targetFileName + ".part");
+                File tempFile = tempPath.toFile();
                 if (tempFile.exists()) tempFile.delete();
 
+                long totalBytes = 0L;
                 try (var in = new BufferedInputStream(conn.getInputStream());
                      var out = new FileOutputStream(tempFile)) {
                     byte[] buffer = new byte[8192];
                     int read;
                     while ((read = in.read(buffer)) != -1) {
+                        totalBytes += read;
+                        if (totalBytes > MAX_DOWNLOAD_BYTES) {
+                            throw new IllegalStateException("更新檔案超過大小上限 (" + (MAX_DOWNLOAD_BYTES / (1024 * 1024)) + " MB)！");
+                        }
                         out.write(buffer, 0, read);
                     }
                     out.flush();
+                } catch (Exception downloadEx) {
+                    if (tempFile.exists()) tempFile.delete();
+                    throw downloadEx;
+                } finally {
+                    conn.disconnect();
                 }
 
-                if (!tempFile.exists() || tempFile.length() == 0) {
-                    throw new IllegalStateException("下載檔案為空或寫入失敗！");
+                if (!tempFile.exists() || tempFile.length() < 4 || !hasZipMagicHeader(tempFile)) {
+                    if (tempFile.exists()) tempFile.delete();
+                    throw new IllegalStateException("下載檔案不是有效的 JAR/ZIP 封裝檔！");
                 }
 
                 // 放置新版本至 /plugins
-                File newJarFile = new File(pluginsFolder, targetFileName);
+                File newJarFile = newJarPath.toFile();
                 Files.move(tempFile.toPath(), newJarFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
 
                 // 處理舊版 Jar 檔案置換與移除
@@ -496,6 +514,76 @@ public class UpdateService {
 
     public ReleaseInfo getLatestBeta() {
         return cachedCatalog != null ? cachedCatalog.latestBeta() : null;
+    }
+
+    /** 開啟並驗證更新下載連線，強制 HTTPS 與 GitHub 網域白名單並限制重導向次數 */
+    private HttpURLConnection openValidatedDownloadConnection(String initialUrl) throws Exception {
+        URI currentUri = URI.create(initialUrl);
+        for (int hops = 0; hops <= MAX_REDIRECTS; hops++) {
+            if (!isAllowedDownloadUri(currentUri)) {
+                throw new SecurityException("已拒絕不受信任的更新下載來源: " + currentUri);
+            }
+            var conn = (HttpURLConnection) currentUri.toURL().openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent", "atrain-Minecraft-Plugin/" + plugin.getPluginMeta().getVersion());
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(30000);
+
+            int status = conn.getResponseCode();
+            if (status == HttpURLConnection.HTTP_OK) {
+                return conn;
+            }
+            if (status == HttpURLConnection.HTTP_MOVED_TEMP
+                    || status == HttpURLConnection.HTTP_MOVED_PERM
+                    || status == HttpURLConnection.HTTP_SEE_OTHER
+                    || status == 307
+                    || status == 308) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null || location.isBlank()) {
+                    throw new IllegalStateException("更新伺服器回傳空白重導向位址");
+                }
+                currentUri = currentUri.resolve(location);
+                continue;
+            }
+            conn.disconnect();
+            throw new IllegalStateException("更新下載失敗，HTTP 狀態碼: " + status);
+        }
+        throw new IllegalStateException("更新下載重導向次數超過上限 (" + MAX_REDIRECTS + ")");
+    }
+
+    private static boolean isAllowedDownloadUri(URI uri) {
+        if (uri == null || uri.getScheme() == null || uri.getHost() == null) {
+            return false;
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            return false;
+        }
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        return ALLOWED_DOWNLOAD_HOSTS.contains(host);
+    }
+
+    private static String sanitizeJarFileName(String rawName) {
+        String base = Path.of(rawName.replace('\\', '/')).getFileName().toString();
+        String cleaned = base.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (cleaned.isBlank() || cleaned.startsWith(".") || cleaned.contains("..")) {
+            throw new SecurityException("非法的更新檔案名稱: " + rawName);
+        }
+        if (!cleaned.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            cleaned = cleaned + ".jar";
+        }
+        return cleaned;
+    }
+
+    private static boolean hasZipMagicHeader(File file) {
+        byte[] magic = new byte[4];
+        try (InputStream in = Files.newInputStream(file.toPath())) {
+            if (in.read(magic) < 4) return false;
+        } catch (Exception e) {
+            return false;
+        }
+        return magic[0] == 0x50 && magic[1] == 0x4B && magic[2] == 0x03 && magic[3] == 0x04;
     }
 }
 
