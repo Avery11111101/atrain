@@ -722,6 +722,7 @@ public class WebMapServer {
     ) {
         List<StationNode> nodes = new ArrayList<>();
         Set<String> visibleStopIds = new LinkedHashSet<>();
+        Map<UUID, String> playerNames = new HashMap<>();
         if (stops != null) {
             for (Stop src : stops) {
                 if (src == null || src.getId() == null) continue;
@@ -731,6 +732,17 @@ public class WebMapServer {
                 Stop copy = copyStop(src);
                 nodes.add(new StationNode(copy, coord.world(), coord.x(), coord.y(), coord.z()));
                 visibleStopIds.add(copy.getId());
+                if (Bukkit.getServer() != null) {
+                    for (UUID uuid : copy.getAllowedPlayers()) {
+                        if (uuid != null && !playerNames.containsKey(uuid)) {
+                            OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);
+                            String name = op.getName();
+                            if (name != null && !name.isBlank()) {
+                                playerNames.put(uuid, name);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -760,7 +772,7 @@ public class WebMapServer {
                 }
             }
         }
-        return new MapSnapshot(snapshotVersion, List.copyOf(nodes), List.copyOf(lines), Map.copyOf(routes), false);
+        return new MapSnapshot(snapshotVersion, List.copyOf(nodes), List.copyOf(lines), Map.copyOf(routes), Map.copyOf(playerNames), false);
     }
 
     void preloadSnapshotForTest(
@@ -985,14 +997,25 @@ public class WebMapServer {
             List<StationNode> nodes,
             List<Line> lines,
             Map<String, List<RoutePoint>> routes,
+            Map<UUID, String> playerNames,
             boolean fallback
     ) {
+        MapSnapshot(
+                long version,
+                List<StationNode> nodes,
+                List<Line> lines,
+                Map<String, List<RoutePoint>> routes,
+                boolean fallback
+        ) {
+            this(version, nodes, lines, routes, Collections.emptyMap(), fallback);
+        }
+
         static MapSnapshot empty(long version) {
-            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), false);
+            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), false);
         }
 
         static MapSnapshot fallbackEmpty(long version) {
-            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), true);
+            return new MapSnapshot(version, Collections.emptyList(), Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), true);
         }
 
         static String routeKey(String fromId, String toId) {
