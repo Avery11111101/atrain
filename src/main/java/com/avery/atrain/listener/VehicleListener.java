@@ -104,18 +104,25 @@ public class VehicleListener implements Listener {
         return false;
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDestroy(VehicleDestroyEvent event) {
         if (!(event.getVehicle() instanceof Minecart cart)) return;
         if (!plugin.isManagedCart(cart)) return;
+        // 攔截受管礦車破壞掉落物，防止玩家反覆生車並破壞來刷取礦車物品
+        event.setCancelled(true);
         TrainMovementTask task = TrainTaskRegistry.get(cart);
         if (task != null) task.cancel();
         if (plugin.getCinematicTransitManager() != null) {
             plugin.getCinematicTransitManager().cancelCart(cart.getUniqueId());
         }
+        if (plugin.getCartSpawnManager() != null) {
+            plugin.getCartSpawnManager().cleanupCartTracking(cart.getUniqueId());
+        }
         if (cart instanceof org.bukkit.entity.minecart.RideableMinecart rc) {
             plugin.activeManagedCarts.remove(rc);
         }
+        cart.eject();
+        cart.remove();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
