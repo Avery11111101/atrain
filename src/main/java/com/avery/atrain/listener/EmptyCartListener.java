@@ -156,14 +156,7 @@ public class EmptyCartListener implements Listener {
         if (!(event.getExited() instanceof Player player)) return;
 
         // 移除 Grim Anticheat 豁免權限
-        PermissionAttachment attachment = grimExemptions.remove(player.getUniqueId());
-        if (attachment != null) {
-            try {
-                player.removeAttachment(attachment);
-                player.recalculatePermissions();
-                updateGrimPermissions(player);
-            } catch (IllegalArgumentException ignored) {}
-        }
+        revokeGrimExemption(player);
 
         if (plugin.getRouteRecordingManager() != null
                 && plugin.getRouteRecordingManager().isRecordingCart(cart.getUniqueId())) {
@@ -213,9 +206,15 @@ public class EmptyCartListener implements Listener {
         });
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onDestroy(VehicleDestroyEvent event) {
         if (!(event.getVehicle() instanceof RideableMinecart cart)) return;
+        if (event.isCancelled() && !plugin.isManagedCart(cart)) return;
+        for (org.bukkit.entity.Entity passenger : cart.getPassengers()) {
+            if (passenger instanceof Player player) {
+                revokeGrimExemption(player);
+            }
+        }
         UUID cartId = cart.getUniqueId();
         emptyExitedAt.remove(cartId);
         Set<UUID> group = virtualConsists.remove(cartId);
@@ -397,12 +396,15 @@ public class EmptyCartListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        Player player = event.getPlayer();
+        revokeGrimExemption(event.getPlayer());
+    }
+
+    private void revokeGrimExemption(Player player) {
+        if (player == null) return;
         PermissionAttachment attachment = grimExemptions.remove(player.getUniqueId());
         if (attachment != null) {
             try {
                 player.removeAttachment(attachment);
-                // 玩家退出遊戲時不一定需要 recalculate，但安全起見
                 player.recalculatePermissions();
                 updateGrimPermissions(player);
             } catch (IllegalArgumentException ignored) {}
