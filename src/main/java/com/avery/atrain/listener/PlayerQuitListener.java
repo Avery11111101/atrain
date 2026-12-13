@@ -31,7 +31,6 @@ public class PlayerQuitListener implements Listener {
     private void cleanupPlayer(Player player) {
         plugin.getChatInputManager().clear(player);
         plugin.getBindPlatformManager().clear(player);
-        plugin.getCartSpawnManager().clearCooldown(player);
         if (plugin.getMidRideReturnManager() != null) {
             plugin.getMidRideReturnManager().clearPlayer(player.getUniqueId());
         }

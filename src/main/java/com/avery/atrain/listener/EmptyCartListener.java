@@ -63,9 +63,11 @@ public class EmptyCartListener implements Listener {
 
         boolean isRecordingCart = plugin.getRouteRecordingManager() != null
                 && plugin.getRouteRecordingManager().isRecordingCart(rideable.getUniqueId());
+        Stop currentRailStop = plugin.getStopManager().getStopAtRail(rideable.getLocation());
+        String currentStopId = currentRailStop != null ? currentRailStop.getId() : null;
         if (!isRecordingCart
-                && !spawnManager.consumePreAuthorizedRider(rideable.getUniqueId(), player.getUniqueId())) {
-            Stop stop = plugin.getStopManager().getStopAtRail(rideable.getLocation());
+                && !spawnManager.consumePreAuthorizedRider(rideable.getUniqueId(), player.getUniqueId(), currentStopId)) {
+            Stop stop = currentRailStop;
             Location platformLoc = rideable.getLocation();
             if (stop == null) {
                 CartSpawnManager.SpawnAttachHint hint = spawnManager.peekAttachHint(rideable.getUniqueId());

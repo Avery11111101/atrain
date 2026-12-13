@@ -45,11 +45,12 @@ public class CartSpawnManager {
     private final Map<UUID, SpawnAttachHint> pendingAttachHints = new ConcurrentHashMap<>();
 
     private final Set<UUID> pendingMounts = ConcurrentHashMap.newKeySet();
-    private final Map<UUID, UUID> preAuthorizedRiderByCart = new ConcurrentHashMap<>();
+    private final Map<UUID, PreAuthorizedRider> preAuthorizedRiderByCart = new ConcurrentHashMap<>();
     /** 同站同向並發連掛預約：key = stopId + ":" + dir */
     private final Map<String, List<PendingConsistEntry>> pendingConsistByKey = new ConcurrentHashMap<>();
 
     private record PendingConsistEntry(RideableMinecart cart, long tick) {}
+    private record PreAuthorizedRider(UUID playerId, String stopId, long expiresAtTick) {}
 
     public CartSpawnManager(AtrainPlugin plugin) {
         this.plugin = plugin;
@@ -70,6 +71,9 @@ public class CartSpawnManager {
         }
         if (!player.hasPermission("atrain.cart.spawn")) {
             TextUtil.send(player, lang.get(player, "error.no_permission"));
+            return false;
+        }
+        if (cfg.isCartSpawnAutoMount() && player.isInsideVehicle()) {
             return false;
         }
 
@@ -242,13 +246,21 @@ public class CartSpawnManager {
     }
 
     /**
-     * 消費一次由生車流程核發的預先驗票資格（僅限同一玩家與同一礦車）。
+     * 消費一次由生車流程核發的預先驗票資格（僅限同一玩家、同一礦車、同一站點與 5 tick 效期內）。
      */
-    public boolean consumePreAuthorizedRider(UUID cartId, UUID playerId) {
+    public boolean consumePreAuthorizedRider(UUID cartId, UUID playerId, String currentStopId) {
         if (cartId == null || playerId == null) {
             return false;
         }
-        return preAuthorizedRiderByCart.remove(cartId, playerId);
+        PreAuthorizedRider entry = preAuthorizedRiderByCart.remove(cartId);
+        if (entry == null || !entry.playerId().equals(playerId)) {
+            return false;
+        }
+        long now = plugin.getServer().getCurrentTick();
+        if (now > entry.expiresAtTick()) {
+            return false;
+        }
+        return currentStopId == null || entry.stopId().equals(currentStopId);
     }
 
     public Stop resolveNextStopForBoarding(Stop origin, Location at) {
@@ -655,7 +667,11 @@ public class CartSpawnManager {
             entity.setMaxSpeed((float) cfg.getCartSpeed());
             plugin.markAsManagedCart(entity);
         });
-        preAuthorizedRiderByCart.put(cart.getUniqueId(), player.getUniqueId());
+        if (cfg.isCartSpawnAutoMount() && !player.isInsideVehicle() && stop != null) {
+            long expiresAt = plugin.getServer().getCurrentTick() + 5L;
+            preAuthorizedRiderByCart.put(cart.getUniqueId(),
+                    new PreAuthorizedRider(player.getUniqueId(), stop.getId(), expiresAt));
+        }
 
         scheduleEmptyDespawn(cart);
         if (stop != null) {
@@ -723,11 +739,14 @@ public class CartSpawnManager {
                 return;
             }
             if (!cart.getPassengers().isEmpty()) return;
-            if (!isManagedStationCart(cart)) return;
             cleanupCartTracking(cart.getUniqueId(), rideable);
             cart.remove();
         }, delay).getTaskId();
         despawnTaskIds.put(cart.getUniqueId(), taskId);
+    }
+
+    public void cleanupCartTracking(UUID cartId) {
+        cleanupCartTracking(cartId, null);
     }
 
     public void cleanupCartTracking(UUID cartId, RideableMinecart cart) {
