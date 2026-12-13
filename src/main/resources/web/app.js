@@ -115,7 +115,11 @@
   saveSessionBtn.addEventListener('click', async () => {
     const payload = { stops: {}, lines: {}, settings: {} };
     state.dirtyStops.forEach(id => {
-      if (state.draftStops[id]) payload.stops[id] = state.draftStops[id];
+      if (state.draftStops[id]) {
+        const stopPayload = { ...state.draftStops[id] };
+        delete stopPayload.adminInfo;
+        payload.stops[id] = stopPayload;
+      }
     });
     state.dirtyLines.forEach(id => {
       if (state.draftLines[id]) payload.lines[id] = state.draftLines[id];
@@ -437,7 +441,6 @@
     bindStopText('infoPrev', '上一站 (手動文字)', '-', true);
     bindStopText('infoNext', '下一站 (手動文字)', '-', true);
     bindStopText('keyDirection', '行駛方向提示', '例如：北上 / 南下', false);
-    bindStopText('adminInfo', '管理員備註', '僅管理員可見', false);
 
     // 重點站勾選
     const ksWrap = el('div', { class: 'check-grid' });

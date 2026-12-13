@@ -119,17 +119,23 @@ public final class StationUtil {
         return null;
     }
 
+    private static final int MAX_PLATFORM_SCAN_BLOCKS = 512;
+
     /** 從起始金磚 BFS 掃描相連金磚（四向），僅納入上方有鐵軌者 */
     public static Set<String> scanConnectedGoldPlatform(Block startGold) {
         Set<String> result = new LinkedHashSet<>();
-        if (startGold == null || !isGoldBlock(startGold.getType())) return result;
+        if (startGold == null || !startGold.getWorld().isChunkLoaded(startGold.getX() >> 4, startGold.getZ() >> 4)) {
+            return result;
+        }
+        if (!isGoldBlock(startGold.getType())) return result;
 
         Queue<Block> queue = new ArrayDeque<>();
         Set<String> visited = new HashSet<>();
         queue.add(startGold);
 
-        while (!queue.isEmpty()) {
+        while (!queue.isEmpty() && result.size() < MAX_PLATFORM_SCAN_BLOCKS && visited.size() < MAX_PLATFORM_SCAN_BLOCKS * 2) {
             Block b = queue.poll();
+            if (!b.getWorld().isChunkLoaded(b.getX() >> 4, b.getZ() >> 4)) continue;
             String key = com.avery.atrain.model.Stop.key(b.getX(), b.getY(), b.getZ());
             if (!visited.add(key)) continue;
             if (!isGoldBlock(b.getType())) continue;
@@ -145,7 +151,11 @@ public final class StationUtil {
             if (!hasRail) continue;
             result.add(key);
             for (BlockFace face : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
-                queue.add(b.getRelative(face));
+                int nx = b.getX() + face.getModX();
+                int nz = b.getZ() + face.getModZ();
+                if (b.getWorld().isChunkLoaded(nx >> 4, nz >> 4)) {
+                    queue.add(b.getRelative(face));
+                }
             }
         }
         return result;

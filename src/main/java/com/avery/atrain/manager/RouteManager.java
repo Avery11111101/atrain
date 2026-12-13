@@ -80,7 +80,16 @@ public class RouteManager {
         yaml.set("points", pointsStr);
         
         try {
-            yaml.save(file);
+            File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+            yaml.save(tmp);
+            try {
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             plugin.getLogger().severe("無法儲存軌跡檔案: " + file.getName());
         }

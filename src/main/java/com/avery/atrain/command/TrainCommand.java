@@ -92,7 +92,13 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             case "sign" -> handleSignCommand(sender, args, lang);
             case "station" -> handleStationCommand(sender, args, lang);
             case "line" -> handleLineCommand(sender, args, lang);
-            case "version" -> plugin.getUpdateService().displayVersionInfo(sender);
+            case "version" -> {
+                if (!sender.hasPermission("atrain.admin")) {
+                    sendLang(sender, lang, "error.no_permission");
+                    return true;
+                }
+                plugin.getUpdateService().displayVersionInfo(sender);
+            }
             case "update" -> handleUpdateCommand(sender, args);
             case "returnlast" -> {
                 if (!(sender instanceof Player p)) {
@@ -364,7 +370,13 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
                 if (args.length >= 3) {
                     Stop stop = stopMgr.getStop(args[2]);
                     if (stop == null) {
-                        sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                        if (sender instanceof Player p
+                                && !p.hasPermission("atrain.sign.edit")
+                                && !p.hasPermission("atrain.admin")) {
+                            sendLang(sender, lang, "error.no_permission");
+                        } else {
+                            sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                        }
                         return;
                     }
                     if (sender instanceof Player p
@@ -413,7 +425,13 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             } else {
                 stop = stopMgr.getStop(args[2]);
                 if (stop == null) {
-                    sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                    if (sender instanceof Player p
+                            && !p.hasPermission("atrain.sign.edit")
+                            && !p.hasPermission("atrain.admin")) {
+                        sendLang(sender, lang, "error.no_permission");
+                    } else {
+                        sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+                    }
                     return;
                 }
             }
@@ -643,6 +661,10 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             sendLang(sender, lang, "station.cmd_usage");
             return;
         }
+        if (!canUseStationCommand(sender)) {
+            sendLang(sender, lang, "error.no_permission");
+            return;
+        }
         if (args.length < 3) {
             sendLang(sender, lang, "station." + sub + "_usage");
             return;
@@ -650,7 +672,13 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
 
         Stop stop = plugin.getStopManager().getStop(args[2]);
         if (stop == null) {
-            sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+            if (sender instanceof Player p
+                    && !p.hasPermission("atrain.station.edit")
+                    && !p.hasPermission("atrain.admin")) {
+                sendLang(sender, lang, "error.no_permission");
+            } else {
+                sendLang(sender, lang, "stop.not_found", Map.of("id", args[2]));
+            }
             return;
         }
         if (sender instanceof Player p && !plugin.getStopManager().canManageStop(p, stop)) {
@@ -1004,7 +1032,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            List<String> options = new ArrayList<>(List.of("gui", "help", "version", "web"));
+            List<String> options = new ArrayList<>(List.of("gui", "help", "web"));
             if (sender.hasPermission("atrain.gui") || sender.hasPermission("atrain.admin")) {
                 options.add("stops");
                 options.add("lines");
@@ -1024,6 +1052,7 @@ public class TrainCommand implements CommandExecutor, TabCompleter {
             if (sender.hasPermission("atrain.admin")) {
                 options.add("editor");
                 options.add("apply");
+                options.add("version");
                 options.add("update");
                 options.add("reload");
             }

@@ -41,6 +41,9 @@ public class RoutePlannerService {
             boolean found
     ) {}
 
+    private static final int MAX_ITERATIONS = 4096;
+    private static final int MAX_TRANSFERS = 12;
+
     /**
      * 搜尋從起點站到終點站的最佳搭乘指引（最少轉乘優先，其次最少站數）
      */
@@ -65,8 +68,9 @@ public class RoutePlannerService {
         queue.add(new RecordState(originStopId, null, 0, 0, new ArrayList<>()));
 
         RecordState bestTargetState = null;
+        int iterations = 0;
 
-        while (!queue.isEmpty()) {
+        while (!queue.isEmpty() && iterations++ < MAX_ITERATIONS) {
             RecordState curr = queue.poll();
 
             if (curr.stopId.equals(destStopId)) {
@@ -113,12 +117,22 @@ public class RoutePlannerService {
             Stop toStop = plugin.getStopManager().getStop(edge.toStopId);
 
             List<String> interNames = new ArrayList<>();
-            for (String sId : edge.intermediateStopIds) {
-                Stop s = plugin.getStopManager().getStop(sId);
-                interNames.add(s != null ? s.getDisplayName() : sId);
+            if (line != null && edge.step > 1) {
+                List<String> lineStops = line.getStopIds();
+                int size = lineStops.size();
+                if (size > 0) {
+                    for (int k = 1; k < edge.step; k++) {
+                        int idx = edge.forward
+                                ? (edge.startIndex + k) % size
+                                : Math.floorMod(edge.startIndex - k, size);
+                        String sId = lineStops.get(idx);
+                        Stop s = plugin.getStopManager().getStop(sId);
+                        interNames.add(s != null ? s.getDisplayName() : sId);
+                    }
+                }
             }
 
-            int segmentStops = edge.intermediateStopIds.size() + 1;
+            int segmentStops = edge.step;
             totalStopsSum += segmentStops;
 
             boolean isTransfer = (i < edges.size() - 1);
@@ -145,6 +159,9 @@ public class RoutePlannerService {
     }
 
     private void exploreLineFromStop(RecordState curr, Line line, PriorityQueue<RecordState> queue, Map<String, Integer> visited) {
+        int newTransfers = (curr.lineId == null) ? 1 : curr.transfers + 1;
+        if (newTransfers > MAX_TRANSFERS) return;
+
         List<String> stops = line.getStopIds();
         int startIndex = stops.indexOf(curr.stopId);
         if (startIndex < 0) return;
@@ -155,33 +172,25 @@ public class RoutePlannerService {
         for (int step = 1; step < (line.isCircular() ? size : size - startIndex); step++) {
             int targetIndex = (startIndex + step) % size;
             String targetStopId = stops.get(targetIndex);
-
-            List<String> interStops = new ArrayList<>();
-            for (int k = 1; k < step; k++) {
-                interStops.add(stops.get((startIndex + k) % size));
-            }
+            String nextKey = targetStopId + "@" + line.getId();
+            Integer prevTransfers = visited.get(nextKey);
+            if (prevTransfers != null && prevTransfers <= newTransfers) continue;
 
             List<RawEdge> newHistory = new ArrayList<>(curr.pathHistory);
-            newHistory.add(new RawEdge(line.getId(), curr.stopId, targetStopId, interStops));
-
-            int newTransfers = (curr.lineId == null) ? 1 : curr.transfers + 1;
+            newHistory.add(new RawEdge(line.getId(), curr.stopId, targetStopId, startIndex, step, true));
             queue.add(new RecordState(targetStopId, line.getId(), curr.totalStops + step, newTransfers, newHistory));
         }
 
         // 反向搜尋 (Reverse direction)
         for (int step = 1; step < (line.isCircular() ? size : startIndex + 1); step++) {
-            int targetIndex = (startIndex - step + size * 10) % size;
+            int targetIndex = Math.floorMod(startIndex - step, size);
             String targetStopId = stops.get(targetIndex);
-
-            List<String> interStops = new ArrayList<>();
-            for (int k = 1; k < step; k++) {
-                interStops.add(stops.get((startIndex - k + size * 10) % size));
-            }
+            String nextKey = targetStopId + "@" + line.getId();
+            Integer prevTransfers = visited.get(nextKey);
+            if (prevTransfers != null && prevTransfers <= newTransfers) continue;
 
             List<RawEdge> newHistory = new ArrayList<>(curr.pathHistory);
-            newHistory.add(new RawEdge(line.getId(), curr.stopId, targetStopId, interStops));
-
-            int newTransfers = (curr.lineId == null) ? 1 : curr.transfers + 1;
+            newHistory.add(new RawEdge(line.getId(), curr.stopId, targetStopId, startIndex, step, false));
             queue.add(new RecordState(targetStopId, line.getId(), curr.totalStops + step, newTransfers, newHistory));
         }
     }
@@ -190,7 +199,9 @@ public class RoutePlannerService {
             String lineId,
             String fromStopId,
             String toStopId,
-            List<String> intermediateStopIds
+            int startIndex,
+            int step,
+            boolean forward
     ) {}
 
     private record RecordState(

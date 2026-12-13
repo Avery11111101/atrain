@@ -2,7 +2,7 @@
 
 ## Summary (paste into Modrinth Summary, plain text single line)
 
-atrain is a Minecraft Paper 26.3+ train and station plugin featuring zero-command gold block stations, a built-in interactive SVG web map & web editor, 2x3 station signboards, player-owned stations with Vault fares, multi-player train coupling and smooth guided transit
+atrain is a Minecraft Paper 26.3 / 26.4+ train and station plugin featuring zero-command gold block stations, a built-in interactive SVG web map & web editor, 2x3 station signboards, player-owned stations with Vault fares, multi-player train coupling and smooth guided transit
 
 ---
 
@@ -45,7 +45,7 @@ Want vanilla minecart physics back? Vanilla minecarts are ignored by default, or
 
 | Item | Version / Notes |
 |------|-----------------|
-| Server | Paper **26.3+** |
+| Server | Paper **26.3 / 26.4+** |
 | Java | **25+** |
 | Optional | **Vault** (fares & owner payouts), **ImageFrame** (2x3 map signboards), **BlueMap** (3D web map markers) |
 

@@ -1,15 +1,12 @@
 package com.avery.atrain.web;
 
 import com.avery.atrain.AtrainPlugin;
-import com.avery.atrain.manager.RouteManager;
 import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
+import com.avery.atrain.model.RoutePoint;
 import com.avery.atrain.model.SignboardSettings;
 import com.avery.atrain.model.Stop;
 import com.avery.atrain.web.SvgMapGenerator.StationNode;
-import org.bukkit.Bukkit;
-import org.bukkit.Location;
-import org.bukkit.OfflinePlayer;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,20 +54,19 @@ public final class EditorJsonSerializer {
             StationNode node = nodes.get(i);
             nodeById.put(node.stop().getId(), node);
             if (i > 0) sb.append(',');
-            appendStopJson(sb, node);
+            appendStopJson(sb, node, snapshot);
         }
         sb.append("],\"lines\":[");
         List<Line> lines = snapshot.lines();
-        RouteManager routeManager = plugin != null ? plugin.getRouteManager() : null;
         for (int i = 0; i < lines.size(); i++) {
             if (i > 0) sb.append(',');
-            appendLineJson(sb, lines.get(i), nodeById, routeManager);
+            appendLineJson(sb, lines.get(i), nodeById, snapshot);
         }
         sb.append("]}");
         return sb.toString();
     }
 
-    private static void appendStopJson(StringBuilder sb, StationNode node) {
+    private static void appendStopJson(StringBuilder sb, StationNode node, WebMapServer.MapSnapshot snapshot) {
         Stop s = node.stop();
         FareMode fareMode = s.getFareMode() != null ? s.getFareMode() : FareMode.FREE;
         sb.append("{\"id\":").append(jsonStr(s.getId()))
@@ -87,7 +83,6 @@ public final class EditorJsonSerializer {
                 .append(",\"displayLineId\":").append(jsonStr(s.getDisplayLineId()))
                 .append(",\"returnLineId\":").append(jsonStr(s.getReturnLineId()))
                 .append(",\"keyDirection\":").append(jsonStr(s.getKeyDirection()))
-                .append(",\"adminInfo\":").append(jsonStr(s.getAdminInfo()))
                 .append(",\"publicAccess\":").append(s.isPublicAccess())
                 .append(",\"ownerName\":").append(jsonStr(s.getOwnerName()))
                 .append(",\"fareMode\":").append(jsonStr(fareMode.name()))
@@ -109,7 +104,7 @@ public final class EditorJsonSerializer {
         for (int i = 0; i < allowed.size(); i++) {
             if (i > 0) sb.append(',');
             UUID uuid = allowed.get(i);
-            String label = resolvePlayerDisplay(uuid);
+            String label = resolvePlayerDisplay(uuid, snapshot);
             sb.append(jsonStr(label));
         }
         sb.append("]");
@@ -168,7 +163,7 @@ public final class EditorJsonSerializer {
             StringBuilder sb,
             Line line,
             Map<String, StationNode> nodeById,
-            RouteManager routeManager
+            WebMapServer.MapSnapshot snapshot
     ) {
         sb.append("{\"id\":").append(jsonStr(line.getId()))
                 .append(",\"displayName\":").append(jsonStr(line.getDisplayName()))
@@ -190,7 +185,7 @@ public final class EditorJsonSerializer {
             if (i > 0) sb.append(',');
             String fromId = line.getSegmentFromStopId(i);
             String toId = line.getSegmentToStopId(i);
-            double dist = computeSegmentDistance(fromId, toId, nodeById, routeManager);
+            double dist = computeSegmentDistance(fromId, toId, nodeById, snapshot);
             sb.append(String.format(Locale.ROOT, "%.1f", dist));
         }
         sb.append("]}");
@@ -203,19 +198,20 @@ public final class EditorJsonSerializer {
             String fromId,
             String toId,
             Map<String, StationNode> nodeById,
-            RouteManager routeManager
+            WebMapServer.MapSnapshot snapshot
     ) {
         if (fromId == null || toId == null) return 0.0;
-        if (routeManager != null) {
-            List<Location> pts = routeManager.getRouteLocations(fromId, toId);
+        if (snapshot != null) {
+            List<RoutePoint> pts = snapshot.getRoute(fromId, toId);
             if (pts != null && pts.size() >= 2) {
                 double sum = 0.0;
                 for (int i = 1; i < pts.size(); i++) {
-                    Location a = pts.get(i - 1);
-                    Location b = pts.get(i);
-                    if (a.getWorld() != null && a.getWorld().equals(b.getWorld())) {
-                        sum += a.distance(b);
-                    }
+                    RoutePoint a = pts.get(i - 1);
+                    RoutePoint b = pts.get(i);
+                    double dx = b.getX() - a.getX();
+                    double dy = b.getY() - a.getY();
+                    double dz = b.getZ() - a.getZ();
+                    sum += Math.sqrt(dx * dx + dy * dy + dz * dz);
                 }
                 if (sum > 0.0) return sum;
             }
@@ -230,12 +226,12 @@ public final class EditorJsonSerializer {
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    private static String resolvePlayerDisplay(UUID uuid) {
+    private static String resolvePlayerDisplay(UUID uuid, WebMapServer.MapSnapshot snapshot) {
         if (uuid == null) return "";
-        if (Bukkit.getServer() != null) {
-            OfflinePlayer op = Bukkit.getOfflinePlayer(uuid);
-            if (op.getName() != null && !op.getName().isBlank()) {
-                return op.getName();
+        if (snapshot != null && snapshot.playerNames() != null) {
+            String cached = snapshot.playerNames().get(uuid);
+            if (cached != null && !cached.isBlank()) {
+                return cached;
             }
         }
         return uuid.toString();

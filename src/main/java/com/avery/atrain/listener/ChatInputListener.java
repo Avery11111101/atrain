@@ -40,6 +40,9 @@ public class ChatInputListener implements Listener {
     }
 
     private void handleInput(Player player, ChatInputManager.Pending pending, String message) {
+        if (!player.isOnline()) return;
+        ChatInputManager.Pending current = plugin.getChatInputManager().getPending(player);
+        if (current != pending) return;
         if (isCancel(message)) {
             plugin.getChatInputManager().clear(player);
             TextUtil.send(player, plugin.getLanguageManager().get(player, "input.cancelled"));
@@ -96,6 +99,11 @@ public class ChatInputListener implements Listener {
     }
 
     private void applyLineCreate(Player player, String message) {
+        if (!player.hasPermission("atrain.station.edit") && !player.hasPermission("atrain.admin")) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         if (message.isBlank()) {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "line.name_empty"));
             return;
@@ -107,6 +115,11 @@ public class ChatInputListener implements Listener {
     }
 
     private void applyLineRename(Player player, ChatInputManager.Pending pending, String message) {
+        if (!player.hasPermission("atrain.station.edit") && !player.hasPermission("atrain.admin")) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         if (message.isBlank()) {
             TextUtil.send(player, plugin.getLanguageManager().get(player, "line.name_empty"));
             return;
@@ -125,6 +138,11 @@ public class ChatInputListener implements Listener {
     }
 
     private void applyLineColor(Player player, ChatInputManager.Pending pending, String message) {
+        if (!player.hasPermission("atrain.station.edit") && !player.hasPermission("atrain.admin")) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         String lineId = pending.contextId();
         var line = plugin.getLineManager().getLine(lineId);
         if (line == null) {
@@ -194,6 +212,11 @@ public class ChatInputListener implements Listener {
     private void applyInfoPrev(Player player, ChatInputManager.Pending pending, String message) {
         Stop stop = requireStop(player, pending);
         if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         stop.setInfoPrev(message.trim().isEmpty() ? "-" : message.trim());
         saveAndFinish(player, pending, "stop.info_prev_set", Map.of("name", stop.getInfoPrev()));
     }
@@ -201,6 +224,11 @@ public class ChatInputListener implements Listener {
     private void applyInfoNext(Player player, ChatInputManager.Pending pending, String message) {
         Stop stop = requireStop(player, pending);
         if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         stop.setInfoNext(message.trim().isEmpty() ? "-" : message.trim());
         saveAndFinish(player, pending, "stop.info_next_set", Map.of("name", stop.getInfoNext()));
     }
@@ -212,6 +240,11 @@ public class ChatInputListener implements Listener {
     private void applyKeyDirection(Player player, ChatInputManager.Pending pending, String message) {
         Stop stop = requireStop(player, pending);
         if (stop == null) return;
+        if (!plugin.getStopManager().canManageStop(player, stop)) {
+            plugin.getChatInputManager().clear(player);
+            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+            return;
+        }
         stop.setKeyDirection(message.trim().isEmpty() ? "-" : message.trim());
         saveAndFinish(player, pending, "stop.key_direction_set", Map.of("name", stop.getKeyDirection()));
     }

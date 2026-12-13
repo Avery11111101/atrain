@@ -10,6 +10,9 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.type.Sign;
+import org.bukkit.block.data.type.WallSign;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -104,20 +107,61 @@ public class StationSignListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
         Block block = event.getBlock();
-        StationSign stationSign = signManager.getSignAt(block.getLocation());
-        if (stationSign == null) {
-            return;
-        }
-
         Player player = event.getPlayer();
-        Stop stop = plugin.getStopManager().getStop(stationSign.getStopId());
-        if (stop != null && !canEditSign(player, stop)) {
-            event.setCancelled(true);
-            TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+
+        // 1. 直接破壞受管車站告示牌本身
+        StationSign stationSign = signManager.getSignAt(block.getLocation());
+        if (stationSign != null) {
+            Stop stop = plugin.getStopManager().getStop(stationSign.getStopId());
+            if (stop != null && !canEditSign(player, stop)) {
+                event.setCancelled(true);
+                TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+                return;
+            }
+            signManager.unbindSign(block.getLocation());
             return;
         }
 
-        signManager.unbindSign(block.getLocation());
+        // 2. 破壞支撐受管告示牌的方塊（上方立式告示牌或四面壁掛告示牌）
+        List<Block> attachedSigns = findAttachedManagedSigns(block);
+        for (Block signBlock : attachedSigns) {
+            StationSign attached = signManager.getSignAt(signBlock.getLocation());
+            if (attached == null) continue;
+            Stop stop = plugin.getStopManager().getStop(attached.getStopId());
+            if (stop != null && !canEditSign(player, stop)) {
+                event.setCancelled(true);
+                TextUtil.send(player, plugin.getLanguageManager().get(player, "error.no_permission"));
+                return;
+            }
+        }
+        for (Block signBlock : attachedSigns) {
+            signManager.unbindSign(signBlock.getLocation());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockDestroy(com.destroystokyo.paper.event.block.BlockDestroyEvent event) {
+        Block block = event.getBlock();
+        if (signManager.getSignAt(block.getLocation()) != null) {
+            signManager.unbindSign(block.getLocation());
+        }
+    }
+
+    private List<Block> findAttachedManagedSigns(Block supportBlock) {
+        List<Block> result = new ArrayList<>();
+        Block above = supportBlock.getRelative(BlockFace.UP);
+        if (above.getBlockData() instanceof Sign && signManager.getSignAt(above.getLocation()) != null) {
+            result.add(above);
+        }
+        for (BlockFace face : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
+            Block adj = supportBlock.getRelative(face);
+            if (adj.getBlockData() instanceof WallSign wallSign
+                    && wallSign.getFacing() == face
+                    && signManager.getSignAt(adj.getLocation()) != null) {
+                result.add(adj);
+            }
+        }
+        return result;
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

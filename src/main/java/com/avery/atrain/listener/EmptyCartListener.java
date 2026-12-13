@@ -63,9 +63,11 @@ public class EmptyCartListener implements Listener {
 
         boolean isRecordingCart = plugin.getRouteRecordingManager() != null
                 && plugin.getRouteRecordingManager().isRecordingCart(rideable.getUniqueId());
+        Stop currentRailStop = plugin.getStopManager().getStopAtRail(rideable.getLocation());
+        String currentStopId = currentRailStop != null ? currentRailStop.getId() : null;
         if (!isRecordingCart
-                && !spawnManager.consumePreAuthorizedRider(rideable.getUniqueId(), player.getUniqueId())) {
-            Stop stop = plugin.getStopManager().getStopAtRail(rideable.getLocation());
+                && !spawnManager.consumePreAuthorizedRider(rideable.getUniqueId(), player.getUniqueId(), currentStopId)) {
+            Stop stop = currentRailStop;
             Location platformLoc = rideable.getLocation();
             if (stop == null) {
                 CartSpawnManager.SpawnAttachHint hint = spawnManager.peekAttachHint(rideable.getUniqueId());
@@ -156,14 +158,7 @@ public class EmptyCartListener implements Listener {
         if (!(event.getExited() instanceof Player player)) return;
 
         // 移除 Grim Anticheat 豁免權限
-        PermissionAttachment attachment = grimExemptions.remove(player.getUniqueId());
-        if (attachment != null) {
-            try {
-                player.removeAttachment(attachment);
-                player.recalculatePermissions();
-                updateGrimPermissions(player);
-            } catch (IllegalArgumentException ignored) {}
-        }
+        revokeGrimExemption(player);
 
         if (plugin.getRouteRecordingManager() != null
                 && plugin.getRouteRecordingManager().isRecordingCart(cart.getUniqueId())) {
@@ -213,9 +208,15 @@ public class EmptyCartListener implements Listener {
         });
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onDestroy(VehicleDestroyEvent event) {
         if (!(event.getVehicle() instanceof RideableMinecart cart)) return;
+        if (event.isCancelled() && !plugin.isManagedCart(cart)) return;
+        for (org.bukkit.entity.Entity passenger : cart.getPassengers()) {
+            if (passenger instanceof Player player) {
+                revokeGrimExemption(player);
+            }
+        }
         UUID cartId = cart.getUniqueId();
         emptyExitedAt.remove(cartId);
         Set<UUID> group = virtualConsists.remove(cartId);
@@ -397,12 +398,15 @@ public class EmptyCartListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        Player player = event.getPlayer();
+        revokeGrimExemption(event.getPlayer());
+    }
+
+    private void revokeGrimExemption(Player player) {
+        if (player == null) return;
         PermissionAttachment attachment = grimExemptions.remove(player.getUniqueId());
         if (attachment != null) {
             try {
                 player.removeAttachment(attachment);
-                // 玩家退出遊戲時不一定需要 recalculate，但安全起見
                 player.recalculatePermissions();
                 updateGrimPermissions(player);
             } catch (IllegalArgumentException ignored) {}

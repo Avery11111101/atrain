@@ -1,5 +1,6 @@
 package com.avery.atrain.web;
 
+import com.avery.atrain.model.FareMode;
 import com.avery.atrain.model.Line;
 import com.avery.atrain.model.SignboardSettings;
 import com.avery.atrain.model.Stop;
@@ -173,11 +174,79 @@ public class WebEditorTest {
                     """;
             HttpResponse<String> sessionRes = client.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/editor/session"))
+                            .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(sessionReq))
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, sessionRes.statusCode());
             assertTrue(sessionRes.body().contains("/tr apply "));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("網頁編輯器修改站點名稱或票價並套用後，應完整保留既有的 adminInfo")
+    @SuppressWarnings("unchecked")
+    void testWebEditorPreservesExistingAdminInfo() throws Exception {
+        Stop s1 = new Stop("alpha", "阿爾法站", "world");
+        s1.addGoldBlock(0, 64, 0);
+        s1.setFareMode(FareMode.FLAT);
+        s1.setFlatFare(10.0);
+        s1.setAdminInfo("北側月台維修中，僅管理員可見");
+
+        WebMapServer server = new WebMapServer(null);
+        server.start("127.0.0.1", 0, "AdminInfo Preserve Test");
+        server.preloadSnapshotForTest(List.of(s1), List.of(), null, true);
+        int port = server.getPort();
+
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            String base = "http://127.0.0.1:" + port;
+
+            // 1. /api/editor/state 不應輸出假的 adminInfo 欄位
+            HttpResponse<String> stateRes = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/editor/state")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, stateRes.statusCode());
+            assertFalse(stateRes.body().contains("\"adminInfo\""));
+
+            // 2. 模擬前端修改站點名稱與票價並送出 /api/editor/session
+            String sessionReq = """
+                    {
+                      "stops": {
+                        "alpha": {
+                          "displayName": "新阿爾法站",
+                          "fareMode": "FLAT",
+                          "flatFare": 35.0
+                        }
+                      }
+                    }
+                    """;
+            HttpResponse<String> sessionRes = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/editor/session"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(sessionReq))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, sessionRes.statusCode());
+
+            Map<String, Object> sessionJson = SimpleJsonParser.parseObject(sessionRes.body());
+            String token = String.valueOf(sessionJson.get("token"));
+            WebEditorManager mgr = server.getEditorManager();
+            var pending = mgr.peekSession(token);
+            assertNotNull(pending);
+
+            Map<String, Object> stopsPatch = (Map<String, Object>) pending.payload().get("stops");
+            int updated = mgr.applyStops(stopsPatch, id -> "alpha".equals(id) ? s1 : null);
+            assertEquals(1, updated);
+            assertEquals("新阿爾法站", s1.getDisplayName());
+            assertEquals(35.0, s1.getFlatFare());
+            assertEquals("北側月台維修中，僅管理員可見", s1.getAdminInfo());
+
+            // 3. 即使外部請求直接帶入空字串 adminInfo，也不應覆寫原有值
+            mgr.applyStopPatch(s1, Map.of("displayName", "二改站名", "adminInfo", ""));
+            assertEquals("二改站名", s1.getDisplayName());
+            assertEquals("北側月台維修中，僅管理員可見", s1.getAdminInfo());
         } finally {
             server.stop();
         }
