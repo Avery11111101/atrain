@@ -58,7 +58,7 @@ Minecraft 金磚站點插件 — **零指令**操作，蹲下右鍵即可設定�
 
 ## 安裝
 ./gradlew build
-1. **Paper 26.3+**、**Java 25+**
+1. **Paper 26.4+**、**Java 25+**
 2. 放入 `plugins/atrain-3.3.0.jar`（若需啟用票價扣款與站主分潤，請另行安裝 **Vault** 與經濟插件）
 3. 重啟伺服器
 

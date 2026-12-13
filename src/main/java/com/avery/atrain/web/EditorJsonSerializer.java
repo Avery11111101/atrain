@@ -209,9 +209,9 @@ public final class EditorJsonSerializer {
                 for (int i = 1; i < pts.size(); i++) {
                     RoutePoint a = pts.get(i - 1);
                     RoutePoint b = pts.get(i);
-                    double dx = b.x() - a.x();
-                    double dy = b.y() - a.y();
-                    double dz = b.z() - a.z();
+                    double dx = b.getX() - a.getX();
+                    double dy = b.getY() - a.getY();
+                    double dz = b.getZ() - a.getZ();
                     sum += Math.sqrt(dx * dx + dy * dy + dz * dz);
                 }
                 if (sum > 0.0) return sum;

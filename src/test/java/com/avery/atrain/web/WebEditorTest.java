@@ -173,6 +173,7 @@ public class WebEditorTest {
                     """;
             HttpResponse<String> sessionRes = client.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/editor/session"))
+                            .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(sessionReq))
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
