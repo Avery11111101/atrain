@@ -23,6 +23,7 @@ public final class HangRailUtil {
     /** 在礦車位置附近尋找懸浮軌道方塊 */
     public static HangRailInfo findHangRail(Location cartLoc, List<HangRailType> types) {
         if (cartLoc == null || cartLoc.getWorld() == null || types.isEmpty()) return null;
+        if (!cartLoc.getWorld().isChunkLoaded(cartLoc.getBlockX() >> 4, cartLoc.getBlockZ() >> 4)) return null;
         // 礦車仍在一般鐵軌上時，避免被月台上方裝飾性鐵欄杆吸走
         if (com.avery.atrain.util.RailUtil.isOnRail(cartLoc)) return null;
 
@@ -111,14 +112,17 @@ public final class HangRailUtil {
     }
 
     private static boolean isRailVert(Block block, BlockFace offset, int dy, HangRailType type) {
-        Block check = block.getWorld().getBlockAt(
-                block.getX() + offset.getModX(),
-                block.getY() + dy,
-                block.getZ() + offset.getModZ());
+        int tx = block.getX() + offset.getModX();
+        int tz = block.getZ() + offset.getModZ();
+        if (!block.getWorld().isChunkLoaded(tx >> 4, tz >> 4)) return false;
+        Block check = block.getWorld().getBlockAt(tx, block.getY() + dy, tz);
         return matches(check, type);
     }
 
     private static boolean isConnected(Block block, HangRailType type, BlockFace face) {
+        int tx = block.getX() + face.getModX();
+        int tz = block.getZ() + face.getModZ();
+        if (!block.getWorld().isChunkLoaded(tx >> 4, tz >> 4)) return false;
         return matches(block.getRelative(face), type);
     }
 
