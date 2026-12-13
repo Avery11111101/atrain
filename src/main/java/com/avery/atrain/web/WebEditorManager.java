@@ -69,17 +69,7 @@ public class WebEditorManager {
         }
         purgeExpired();
         if (pendingSessions.size() >= MAX_PENDING_SESSIONS) {
-            String oldestKey = null;
-            long oldestTime = Long.MAX_VALUE;
-            for (Map.Entry<String, PendingSession> entry : pendingSessions.entrySet()) {
-                if (entry.getValue().createdAtMillis() < oldestTime) {
-                    oldestTime = entry.getValue().createdAtMillis();
-                    oldestKey = entry.getKey();
-                }
-            }
-            if (oldestKey != null) {
-                pendingSessions.remove(oldestKey);
-            }
+            throw new IllegalStateException("目前待處理的編輯工作階段已達上限，請稍後再試");
         }
         long now = System.currentTimeMillis();
         String token;

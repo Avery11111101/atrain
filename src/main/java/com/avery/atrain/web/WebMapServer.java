@@ -54,6 +54,7 @@ public class WebMapServer {
     private final Object lifecycleLock = new Object();
     private final Object cacheLock = new Object();
     private final Semaphore requestSemaphore = new Semaphore(MAX_CONCURRENT_REQUESTS);
+    private final Semaphore postSemaphore = new Semaphore(4);
 
     private volatile HttpServer server;
     private volatile ExecutorService executor;
@@ -202,12 +203,13 @@ public class WebMapServer {
 
     private void dispatch(HttpExchange exchange, ExchangeHandler handler, boolean keepRequestBody) throws IOException {
         boolean acquired = false;
+        Semaphore targetSemaphore = keepRequestBody ? postSemaphore : requestSemaphore;
         try {
             if (!keepRequestBody) {
                 drainAndCloseRequestBody(exchange);
             }
             try {
-                acquired = requestSemaphore.tryAcquire(2, TimeUnit.SECONDS);
+                acquired = targetSemaphore.tryAcquire(2, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -225,7 +227,7 @@ public class WebMapServer {
             } catch (Throwable ignored) {}
         } finally {
             if (acquired) {
-                requestSemaphore.release();
+                targetSemaphore.release();
             }
         }
     }
@@ -477,6 +479,11 @@ public class WebMapServer {
             sendText(exchange, 405, "text/plain; charset=utf-8", "405 Method Not Allowed");
             return;
         }
+        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("application/json")) {
+            sendText(exchange, 415, "application/json; charset=utf-8", "{\"error\":\"Content-Type 必須為 application/json\"}");
+            return;
+        }
         String body = readRequestBody(exchange);
         if (body == null) {
             sendText(exchange, 413, "application/json; charset=utf-8", "{\"error\":\"請求內容過大\"}");
@@ -492,6 +499,8 @@ public class WebMapServer {
                     + ",\"command\":" + jsonStr(command)
                     + ",\"expiresInSeconds\":" + expiresSec + "}";
             sendText(exchange, 200, "application/json; charset=utf-8", resp);
+        } catch (IllegalStateException e) {
+            sendText(exchange, 429, "application/json; charset=utf-8", "{\"error\":" + jsonStr(e.getMessage()) + "}");
         } catch (IllegalArgumentException e) {
             sendText(exchange, 400, "application/json; charset=utf-8", "{\"error\":" + jsonStr(e.getMessage()) + "}");
         }
