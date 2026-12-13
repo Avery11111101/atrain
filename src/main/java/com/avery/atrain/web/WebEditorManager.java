@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * 網頁編輯器安全工作階段管理器（仿 LuckPerms `/lp editor` 驗證機制）。
@@ -136,9 +137,15 @@ public class WebEditorManager {
         );
     }
 
-    @SuppressWarnings("unchecked")
     private int applyStops(Map<String, Object> stopsPatch) {
-        if (stopsPatch == null || stopsPatch.isEmpty() || plugin.getStopManager() == null) {
+        if (plugin == null || plugin.getStopManager() == null) {
+            return 0;
+        }
+        return applyStops(stopsPatch, plugin.getStopManager()::getStop);
+    }
+
+    int applyStops(Map<String, Object> stopsPatch, Function<String, Stop> stopLookup) {
+        if (stopsPatch == null || stopsPatch.isEmpty() || stopLookup == null) {
             return 0;
         }
         int updated = 0;
@@ -146,8 +153,17 @@ public class WebEditorManager {
             String stopId = entry.getKey();
             Map<String, Object> patch = asMap(entry.getValue());
             if (patch == null) continue;
-            Stop stop = plugin.getStopManager().getStop(stopId);
+            Stop stop = stopLookup.apply(stopId);
             if (stop == null) continue;
+            applyStopPatch(stop, patch);
+            updated++;
+        }
+        return updated;
+    }
+
+    @SuppressWarnings("unchecked")
+    void applyStopPatch(Stop stop, Map<String, Object> patch) {
+        if (stop == null || patch == null) return;
 
             if (patch.containsKey("displayName")) {
                 String val = asString(patch.get("displayName"));
@@ -183,10 +199,7 @@ public class WebEditorManager {
                 String val = asString(patch.get("keyDirection"));
                 stop.setKeyDirection(val != null && !val.isBlank() ? val.trim() : "-");
             }
-            if (patch.containsKey("adminInfo")) {
-                String val = asString(patch.get("adminInfo"));
-                stop.setAdminInfo(val != null ? val.trim() : "");
-            }
+            // adminInfo 僅限遊戲內管理員設定，不接受網頁編輯器覆寫，避免公開狀態未輸出該欄位時被靜默清空
             if (patch.containsKey("keyStations") && patch.get("keyStations") instanceof List<?> list) {
                 List<String> ks = new ArrayList<>();
                 for (Object item : list) {
@@ -247,9 +260,6 @@ public class WebEditorManager {
                     applySignboardPatch(stop.getSignboardSettings(), sbMap);
                 }
             }
-            updated++;
-        }
-        return updated;
     }
 
     private void applySignboardPatch(SignboardSettings target, Map<String, Object> sbMap) {

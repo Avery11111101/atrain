@@ -592,7 +592,7 @@ public class WebMapServer {
         }
     }
 
-    private WebEditorManager getEditorManager() {
+    WebEditorManager getEditorManager() {
         if (plugin != null && plugin.getWebEditorManager() != null) {
             return plugin.getWebEditorManager();
         }

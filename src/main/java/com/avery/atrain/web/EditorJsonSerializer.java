@@ -83,7 +83,6 @@ public final class EditorJsonSerializer {
                 .append(",\"displayLineId\":").append(jsonStr(s.getDisplayLineId()))
                 .append(",\"returnLineId\":").append(jsonStr(s.getReturnLineId()))
                 .append(",\"keyDirection\":").append(jsonStr(s.getKeyDirection()))
-                .append(",\"adminInfo\":\"\"")
                 .append(",\"publicAccess\":").append(s.isPublicAccess())
                 .append(",\"ownerName\":").append(jsonStr(s.getOwnerName()))
                 .append(",\"fareMode\":").append(jsonStr(fareMode.name()))
