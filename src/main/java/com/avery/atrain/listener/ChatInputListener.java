@@ -7,39 +7,107 @@ import com.avery.atrain.model.Stop;
 import com.avery.atrain.util.TextUtil;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 public class ChatInputListener implements Listener {
 
     private final AtrainPlugin plugin;
+    private final UUID playerId;
+    private final ChatInputManager.Session session;
+    private final AtomicBoolean handled = new AtomicBoolean(false);
 
-    public ChatInputListener(AtrainPlugin plugin) {
+    public ChatInputListener(AtrainPlugin plugin, UUID playerId, ChatInputManager.Session session) {
         this.plugin = plugin;
+        this.playerId = playerId;
+        this.session = session;
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onChat(AsyncChatEvent event) {
-        ChatInputManager.Pending pending = plugin.getChatInputManager().getPending(event.getPlayer());
-        if (pending == null) return;
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onAsyncChatLowest(AsyncChatEvent event) {
+        handleLowest(
+                event.getPlayer(),
+                () -> {
+                    event.setCancelled(true);
+                    event.viewers().clear();
+                },
+                () -> PlainTextComponentSerializer.plainText().serialize(event.message()).trim()
+        );
+    }
 
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onAsyncChatHighest(AsyncChatEvent event) {
+        if (!shouldIntercept(event.getPlayer())) return;
         event.setCancelled(true);
         event.viewers().clear();
-
-        String message = PlainTextComponentSerializer.plainText()
-                .serialize(event.message()).trim();
-        Player player = event.getPlayer();
-
-        plugin.getServer().getScheduler().runTask(plugin,
-                () -> handleInput(player, pending, message));
     }
 
-    private void handleInput(Player player, ChatInputManager.Pending pending, String message) {
+    @SuppressWarnings("deprecation")
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onLegacyChatLowest(AsyncPlayerChatEvent event) {
+        handleLowest(
+                event.getPlayer(),
+                () -> {
+                    event.setCancelled(true);
+                    event.getRecipients().clear();
+                },
+                () -> event.getMessage().trim()
+        );
+    }
+
+    @SuppressWarnings("deprecation")
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onLegacyChatHighest(AsyncPlayerChatEvent event) {
+        if (!shouldIntercept(event.getPlayer())) return;
+        event.setCancelled(true);
+        event.getRecipients().clear();
+    }
+
+    private boolean shouldIntercept(Player player) {
+        return player.getUniqueId().equals(playerId)
+                && !session.isClosed()
+                && !session.isExpired();
+    }
+
+    private void handleLowest(Player player, Runnable cancelAndClear, Supplier<String> messageSupplier) {
+        if (!player.getUniqueId().equals(playerId) || session.isClosed()) {
+            return;
+        }
+        if (session.isExpired()) {
+            if (handled.compareAndSet(false, true)) {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    HandlerList.unregisterAll(this);
+                    plugin.getChatInputManager().clearIfMatch(playerId, session);
+                });
+            }
+            return;
+        }
+
+        cancelAndClear.run();
+
+        if (!handled.compareAndSet(false, true)) {
+            return;
+        }
+        String message = messageSupplier.get();
+        // 必須延遲至主執行緒下一個 tick 再註銷監聽器，確保 HIGHEST 與雙事件都能完整攔截
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            HandlerList.unregisterAll(this);
+            plugin.getChatInputManager().onListenerExecuted(playerId, session, this, message);
+        });
+    }
+
+    public void handleInput(Player player, ChatInputManager.Pending pending, String message) {
         if (!player.isOnline()) return;
         ChatInputManager.Pending current = plugin.getChatInputManager().getPending(player);
         if (current != pending) return;

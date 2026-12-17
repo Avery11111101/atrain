@@ -13,7 +13,6 @@ import com.avery.atrain.gui.GuiListener;
 import com.avery.atrain.gui.GuiManager;
 import com.avery.atrain.hangrail.HangRailTask;
 import com.avery.atrain.i18n.LanguageManager;
-import com.avery.atrain.listener.ChatInputListener;
 import com.avery.atrain.listener.EmptyCartListener;
 import com.avery.atrain.listener.PlayerInteractListener;
 import com.avery.atrain.listener.PlayerQuitListener;
@@ -107,7 +106,7 @@ public final class AtrainPlugin extends JavaPlugin {
         routeManager = new RouteManager(this);
         cartSpawnManager = new CartSpawnManager(this);
         speedBlockManager = new SpeedBlockManager(this);
-        chatInputManager = new ChatInputManager();
+        chatInputManager = new ChatInputManager(this);
         bindPlatformManager = new BindPlatformManager();
         midRideReturnManager = new com.avery.atrain.manager.MidRideReturnManager(this);
         guiManager = new GuiManager(this);
@@ -133,7 +132,6 @@ public final class AtrainPlugin extends JavaPlugin {
         pm.registerEvents(vehicleListener, this);
         pm.registerEvents(playerInteractListener, this);
         pm.registerEvents(stationAutoStopListener, this);
-        pm.registerEvents(new ChatInputListener(this), this);
         pm.registerEvents(new PlayerQuitListener(this), this);
         stationDisplayListener = new StationDisplayListener(this);
         pm.registerEvents(stationDisplayListener, this);
@@ -226,6 +224,7 @@ public final class AtrainPlugin extends JavaPlugin {
         stationAutoStopListener.clearAll();
         if (emptyCartListener != null) emptyCartListener.clearAll();
         TrainTaskRegistry.shutdownAllTasks();
+        if (chatInputManager != null) chatInputManager.clearAll();
         dataStore.save();
         if (stationSignManager != null) stationSignManager.save();
         if (speedBlockManager != null) speedBlockManager.save();
